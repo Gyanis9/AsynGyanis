@@ -2903,7 +2903,8 @@ namespace AsynGyanis::Net
         relativePathBlock += hpackLiteralField(":path", "chat");
         relativePathBlock += hpackLiteralField(1, "localhost");
         relativePathBlock += hpackLiteralField(":protocol", "websocket");
-        ASSERT_EQ(feed(withRelativePath, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, relativePathBlock)), Http2ConnectionFeedStatus::NeedMore);
+        ASSERT_EQ(feed(withRelativePath, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, relativePathBlock)),
+                  Http2ConnectionFeedStatus::NeedMore);
         EXPECT_TRUE(withRelativePath.takeRequests().empty());
         EXPECT_NE(expectStreamRejected(withRelativePath, 1U).find(":path"), std::string::npos);
 

@@ -1852,7 +1852,7 @@ namespace AsynGyanis::Net
         // 静态那一路不带池、也没有承载 h3 开关的地方，因此永不走 h3（空指针即此意）；
         // 代理策略同样没有实例承载，每次调用按默认策略现读一次环境（对齐 curl 每进程语义）。
         // 静态入口也不带 Cookie 罐：没有可承载罐子的实例状态
-        const HttpProxyPolicy               proxyPolicy = applyProxyEnvironment(HttpProxyPolicy{});
+        const HttpProxyPolicy proxyPolicy = applyProxyEnvironment(HttpProxyPolicy{});
         // 静态入口没有实例承载 TLS 策略：这一趟自己建一份默认加固档的上下文。信任库按此刻
         // 系统配置现读，不沿用进程里更早那次请求冻结的结果；上下文随本协程帧活到请求收口。
         // 只在可能出现 TLS 时建：https 目标、跟随重定向（可能升到 https），或配了代理（http

@@ -1155,8 +1155,7 @@ namespace AsynGyanis::Net
             entry->second.reader.reset();
             entry->second.validator.reset();
             entry->second.responseValidator.reset();
-            const std::size_t abandonedCount =
-                    static_cast<std::size_t>(std::ranges::count_if(m_streams, [](const auto &item) { return item.second.isAbandoned; }));
+            const std::size_t abandonedCount = static_cast<std::size_t>(std::ranges::count_if(m_streams, [](const auto &item) { return item.second.isAbandoned; }));
             if (abandonedCount > kMaximumRetainedAbandonedStreamCount)
             {
                 breakConnection(Http3ErrorCode::ExcessiveLoad,
