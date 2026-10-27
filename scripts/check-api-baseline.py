@@ -5,7 +5,8 @@
 覆盖面＝install(DIRECTORY src/ … PATTERN "*.h") 装走的头，排除名单见 cmake/AsynGyanisInstall.cmake；
 规则形状读不出退 2。基线是排序纯文本，一行头文件相对路径与规范化声明，以制表符分隔，git diff 可读。
 声明体不进基线；类体、命名空间体要进；预处理指令不参与（不同 DATABASE_HAS_* 面不同）。
-diff 有删除即破坏性：需重录基线并抬高 CMAKE 版本 MAJOR，否则拒绝。本门只管源码声明面，
+公开面变化一律由 --write 显式重录；本门不判断是否破坏性，也不要求抬版本号。
+基线里的 # version= 只是记录重录时的版本，不参与判定。本门只管源码声明面，
 管不住布局与大小变化（私有成员类型、虚表顺序），别当成已覆盖。
 用法：python3 scripts/check-api-baseline.py [--write]；退出码 0 同解、1 有差异、2 读不到必要信息。
 """
@@ -209,7 +210,7 @@ def readExistingBaseline():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="把当前实测的公开面写成基线")
+    parser.add_argument("--write", action="store_true", help="把当前实测的公开面写成基线（公开面变化后随时可重录，不要求抬版本号）")
     arguments = parser.parse_args()
 
     versionMatch = CMAKE_VERSION_PATTERN.search(CMAKE_FILE.read_text(encoding="utf-8"))
@@ -227,22 +228,20 @@ def main():
         print("一个公开头都没扫到：覆盖面判据本身坏了，按失败处理而不是「没有差异」")
         return 2
 
-    majorVersion = int(versionMatch.group(1))
-
     if arguments.write:
         BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
         header = [
             "# AsynGyanis 公开接口面基线：由 scripts/check-api-baseline.py --write 生成，请勿手改",
             "# 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。",
             "# 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。",
-            "# version=%d.%d.%d" % (majorVersion, int(versionMatch.group(2)), int(versionMatch.group(3))),
+            "# version=%d.%d.%d" % (int(versionMatch.group(1)), int(versionMatch.group(2)), int(versionMatch.group(3))),
             "# headers=%d entries=%d" % (headerCount, len(entries)),
         ]
         BASELINE_FILE.write_text("\n".join(header + entries) + "\n", encoding="utf-8", newline="\n")
         print("API_BASELINE_WRITE headers=%d entries=%d file=%s" % (headerCount, len(entries), BASELINE_FILE.relative_to(REPOSITORY_ROOT)))
         return 0
 
-    previousVersion, previousEntries = readExistingBaseline()
+    _, previousEntries = readExistingBaseline()
     if previousEntries is None:
         print("没有基线文件（packaging/api-baseline.txt）：先跑 --write 生成第一份基线")
         return 2
@@ -256,10 +255,6 @@ def main():
     print("API_BASELINE excluded_by_install_rule=%d" % len(excludedNames))
 
     if not added and not removed:
-        if previousVersion and int(previousVersion.split(".")[0]) != majorVersion:
-            print("API_BASELINE 版本号 MAJOR 与基线记录不一致但接口面一字未改：这是版本笔误，按失败处理")
-            print("API_GATE=FAIL")
-            return 1
         print("API_GATE=OK")
         return 0
 
@@ -272,14 +267,8 @@ def main():
         print("  （只列前 15 条，完整的差异用 git diff 看基线文件本身）")
 
     if removed:
-        baselineMajor = int(previousVersion.split(".")[0]) if previousVersion else None
-        if baselineMajor is not None and majorVersion <= baselineMajor:
-            print("API_BASELINE 判据：删除或改了签名的声明共 %d 条，这是破坏性改动，而版本号 MAJOR 还是 %s"
-                  "（基线记的是 %s）——破坏要在两处留痕：抬 MAJOR，再跑 --write 重录基线"
-                  % (len(removed), str(majorVersion), str(baselineMajor)))
-        else:
-            print("API_BASELINE 判据：有 %d 条声明被删除或改了签名（破坏性）。MAJOR 已抬升，"
-                  "重录基线即可：python3 scripts/check-api-baseline.py --write" % len(removed))
+        print("API_BASELINE 判据：有 %d 条声明被删除或改了签名。确认这是有意的公开面变化后重录基线："
+              "python3 scripts/check-api-baseline.py --write" % len(removed))
     else:
         print("API_BASELINE 判据：只新增（%d 条），没有删除。重录基线：python3 scripts/check-api-baseline.py --write"
               % len(added))

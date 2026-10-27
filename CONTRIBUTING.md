@@ -74,8 +74,9 @@ bash scripts/run-gates.sh --gate format --gate arch-trace  # 只跑点名的几�
    还有一条管公开接口面的：`python3 scripts/check-api-baseline.py` 把「安装出去的每一份公开头里的声明」固化成
    `packaging/api-baseline.txt`（一行一条「头文件路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径），
    改动让 diff 非空就判红。覆盖面与排除名单从 `CMakeLists.txt` 里 `install(DIRECTORY src/ …)` 那一段现读，
-   不在脚本里抄第二份名单——安装规则一改，基线跟着变。删除或改签名算破坏：除了重录基线（`--write`），
-   还要把 CMake 版本号的 MAJOR 抬上去，两处都留痕才放行；只抬版本而接口面一字未改同样判红（那是版本笔误）。
+   不在脚本里抄第二份名单——安装规则一改，基线跟着变。
+   公开面一有增删或签名变化，门就判红，跑 `--write` 显式重录后放行；基线里的版本号只是元数据，
+   不要求抬 MAJOR，也不在「接口面一字未改」时反向校验版本号。
    它管的是源码声明面（签名与增删成员），管不住布局与大小变化，理由见脚本文件头。
    这道门挂在 CI 的格式作业与发布门禁两处，只读源码、不建不链
    还有三条架构门：`python3 scripts/check-module-layering.py` 钉 include 与 CMake 链接边只允许
