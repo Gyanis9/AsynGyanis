@@ -1346,11 +1346,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 静态入口经 https 代理遇到不受信的代理证书：失败原因点名「代理」这一层
-     * @details 静态入口没有注入 TLS 策略的口，用的是进程级信任库（惰性创建并缓存，
-     *          见 HttpsServer 那批静态用例的同一约定）：本用例按约定在首个静态 HTTPS 请求
-     *          之前把信任库设成 SAN=IP:127.0.0.1 的夹具证书，代理出示另一张自签（CN=asyngyanis-test）
-     *          因此不受信。失败要点到「与代理的 TLS 握手」：排查时这正是「代理证书有问题」
-     *          与「起点证书有问题」的分界。
+     * @details 静态入口没有注入 TLS 策略的口，每次调用按当时的系统信任库现建一份上下文：
+     *          本用例在发起请求前把信任库设成 SAN=IP:127.0.0.1 的夹具证书，代理出示另一张自签
+     *          （CN=asyngyanis-test）因此不受信。失败要点到「与代理的 TLS 握手」：排查时这正是
+     *          「代理证书有问题」与「起点证书有问题」的分界。
      */
     TEST(HttpProxyE2E, UntrustedTlsProxyFailsWithProxyNamedReason)
     {
@@ -1365,7 +1364,7 @@ namespace AsynGyanis::Net
                 kProxyFixtureCertificatePath, kProxyFixturePrivateKeyPath))
                 << "TLS 代理对端没起来";
 
-        // 进程级信任库的既有约定：必须是进程内首个静态 HTTPS 请求之前设好；取 IP 那张夹具证书
+        // 静态入口每次请求现建上下文并重读信任库：在本次调用前设好 SSL_CERT_FILE；取 IP 那张夹具证书
         const ScopedEnvironmentVariable trustedFile{"SSL_CERT_FILE", kLoopbackFixtureCertificatePath.string()};
         const ScopedEnvironmentVariable httpProxy{"http_proxy", std::string("https://127.0.0.1:") + std::to_string(untrustedProxy.port())};
         const ScopedEnvironmentVariable noProxy{"no_proxy", std::nullopt};

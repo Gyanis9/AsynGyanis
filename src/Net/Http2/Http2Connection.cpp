@@ -1249,7 +1249,7 @@ namespace AsynGyanis::Net
             // 扩展 CONNECT 是「按 SETTINGS 选配」的能力，不是无条件支持的旁路：本端把
             // ENABLE_CONNECT_PROTOCOL 通告成 0 时，对端仍送来 :protocol 就必须拒（RFC 8441 §3
             // 明写这条通路要靠该参数协商，未开的一侧「detect a malformed request and generate a
-            // stream error」）。此前这一格只在初始 SETTINGS 里写了那个数， intake 却照收——
+            // stream error」）。此前这一格只在初始 SETTINGS 里写了那个数，intake 却照收——
             // 通告与行为不是同一个开关：两套说法各讲各的，调用方把它关掉时以为收住了面，实际什么都没挡
             if (m_configuration.enableConnectProtocol == 0)
             {

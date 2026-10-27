@@ -55,7 +55,7 @@ namespace AsynGyanis::Net::HttpClientDetail
      * @param requestTimeout 请求总时限
      * @param failureReason 失败原因输出
      * @param proxyRoute 非空表示经代理拨号
-     * @param clientTls 调用方提供的 TLS 客户端上下文，可为空：明文直连不需要；经 https:// 代理时用它建外层 TLS
+     * @param clientTls 调用方提供的 TLS 客户端上下文，可为空：明文直连不需要；经 https:// 代理时必须提供（用它建外层 TLS）
      * @param cancelToken 调用方的停止令牌：建立阶段收到停止请求即收场
      * @return Core::Task<std::unique_ptr<HttpOutboundConnection>> 建成的连接；失败为空
      */
