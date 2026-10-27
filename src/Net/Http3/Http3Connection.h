@@ -219,8 +219,9 @@ namespace AsynGyanis::Net
          *          按自己的时限或错误处置发起，不能把本地停止伪装成对端 RESET。传输层的
          *          RESET_STREAM/STOP_SENDING 由调用方另发，本入口只收协议层自己的账。
          *          幂等：重复调用不再发第二条取消指令，也不改变已经放弃的状态。
-         * @note 流状态刻意保留并只置放弃标记：本地 STOP_SENDING 之后到达的数据仍会交付到连接层，
-         *       摘掉状态会让随后的 HEADERS 按新流重建，处理器与副作用会再跑一遍
+         * @note 流状态保留为轻量墓碑并只置放弃标记：本地 STOP_SENDING 之后到达的数据仍会交付到连接层，
+         *       摘掉状态会让随后的 HEADERS 按新流重建，处理器与副作用会再跑一遍。读取器、请求判定器与
+         *       响应判定器在放弃时就释放；墓碑超过 4096 条时按 H3_EXCESSIVE_LOAD 收口整条连接
          */
         void abandonInboundStream(std::int64_t streamId);
 

@@ -1107,7 +1107,7 @@ TEST(Http3Connection, AbandonedStreamCancelsItsFieldSectionsInTheDecoder)
  * @details 会话按头段预算收口一条 QPACK 阻塞的流时，先告诉传输层 RESET/STOP，连接层并不知道。
  *          解码器里的挂起段还在，对端补发编码器流指令就会续解并交付；若把流状态一并摘掉，
  *          同一条流上随后的 HEADERS 还会被当成新流重建。放弃入口只做三件事：清待发与编码器侧
- *          记账、在解码器侧取消该流、把状态标成放弃，状态本身留到连接结束。
+ *          记账、在解码器侧取消该流、把状态标成放弃，状态留作墓碑，重成员在放弃时释放。
  * @note 证伪：把状态改成一并 erase，最后一格（后来的 HEADERS）按新流交付；把解码器取消摘掉，
  *       迟到指令那一格开始交付字段；重复调用不去重，解码器流上会出现第二条取消指令。
  */
@@ -1160,6 +1160,13 @@ TEST(Http3Connection, AbandonInboundStreamKeepsTheStreamClosedToLateEncoderBytes
     }
     connection->consumeStreamData(kRequestStreamId, bytesOfText(makeFrame(0x01, staticBlock)), false);
     EXPECT_TRUE(events.headerFields.empty()) << "已放弃的流被后续 HEADERS 按新流重建了";
+
+    // 迟到的 DATA 同样只还额度、不交付：墓碑还在，字节不能进正文
+    const std::size_t creditedBeforeData = transport.creditedOf(kRequestStreamId);
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(makeFrame(0x00, "late-body")), false);
+    EXPECT_TRUE(events.bodyBytes.empty()) << "已放弃的流在迟到 DATA 到达后交付了正文";
+    EXPECT_GT(transport.creditedOf(kRequestStreamId), creditedBeforeData) << "迟到的 DATA 没有归还接收额度";
+
     EXPECT_FALSE(connection->isBroken()) << "放弃一条流不该把整条连接判死";
 }
 

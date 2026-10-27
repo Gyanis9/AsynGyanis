@@ -34,6 +34,9 @@ namespace AsynGyanis::Net
         /// 一帧比对方肯给的流窗口还大就永远凑不齐（本端自己给每条流宣告的是 256 KiB，各家同量级）
         constexpr std::size_t kMaximumDataPayloadByteCount = 16U * 1024U;
 
+        /// 本地已放弃的入站流墓碑上限：超过它说明对端在反复制造被本端收口的流
+        constexpr std::size_t kMaximumRetainedAbandonedStreamCount = 4096;
+
         /// 帧层的错误类别映射成线上码：布局不合是帧错误，撑破缓冲是过量负载（RFC 9114 §8.1）
         [[nodiscard]] Http3ErrorCode toHttp3ErrorCode(const Http3FrameErrorKind errorKind) noexcept
         {
@@ -1142,13 +1145,23 @@ namespace AsynGyanis::Net
         // 解码侧：取消这条流的挂起段与待确认记录，并让对端释放相应动态表引用（RFC 9204 §4.4.2）
         abandonInboundFieldSections(streamId);
         // 状态保留并只置放弃标记：本地 STOP_SENDING 之后对端仍可能把已排队的字节送到这里，
-        // 摘掉状态会让随后的 HEADERS 按新流重建。标记之后 consumeRequestStream 的早退与
-        // deliverResumedFieldSection 的守卫都会挡住续解与交付
+        // 摘掉状态会让随后的 HEADERS 按新流重建。墓碑很轻；读取器与两份判定器在这里释放，
+        // 否则每一条被放弃的流都会把 maximumFrameByteCount 量级的缓冲留到连接结束
         const auto entry = m_streams.find(streamId);
         if (entry != m_streams.end())
         {
             entry->second.isFieldSectionBlocked = false;
             entry->second.isAbandoned           = true;
+            entry->second.reader.reset();
+            entry->second.validator.reset();
+            entry->second.responseValidator.reset();
+            const std::size_t abandonedCount =
+                    static_cast<std::size_t>(std::ranges::count_if(m_streams, [](const auto &item) { return item.second.isAbandoned; }));
+            if (abandonedCount > kMaximumRetainedAbandonedStreamCount)
+            {
+                breakConnection(Http3ErrorCode::ExcessiveLoad,
+                                std::format("本地已放弃的入站流超过 {} 条：对端仍在这些流上发字节，本端不再为它们保留墓碑", kMaximumRetainedAbandonedStreamCount));
+            }
         }
     }
 
