@@ -22,8 +22,9 @@ namespace AsynGyanis::Net
     /**
      * @brief 出站代理策略：显式值优先，空字段按 consultEnvironment 决定是否取进程环境
      *
-     * @details 环境口径对齐 curl/Go：`http_proxy` 管 `http://` 目标、`https_proxy` 管 `https://` 目标、
-     *          `no_proxy` 是豁免表；同名大写变量同样认（`http_proxy` 优先于 `HTTP_PROXY`）。
+     * @details 环境口径对齐 curl：`http_proxy` 管 `http://` 目标、`https_proxy` 管 `https://` 目标、
+     *          `no_proxy` 是豁免表；`https_proxy`/`no_proxy` 的大写形式同样认，`HTTP_PROXY` 不认
+     *          （CGI 把请求头折成环境变量，认它等于重新打开 httpoxy）。
      *          实例在构造时调用 applyProxyEnvironment() 把环境读一次冻结——之后环境变化不再影响它。
      * @note 值为空且 `consultEnvironment` 为假 = 全部直连；这是显式关掉环境识别的写法。
      */

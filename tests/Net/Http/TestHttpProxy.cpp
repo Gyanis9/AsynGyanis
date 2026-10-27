@@ -228,15 +228,21 @@ namespace AsynGyanis::Net
     }
 
     /**
-     * @brief 大写变量同样认（小写缺失时回落到大写）
+     * @brief 大写 HTTP_PROXY 按 httpoxy 口径忽略；HTTPS_PROXY 与 NO_PROXY 仍认大写
      */
-    TEST(HttpProxyPolicy, UppercaseEnvironmentNamesAreRecognized)
+    TEST(HttpProxyPolicy, IgnoresUppercaseHttpProxyButKeepsUppercaseHttpsAndNoProxy)
     {
         const ScopedEnvironmentVariable httpLower{"http_proxy", std::nullopt};
         const ScopedEnvironmentVariable httpUpper{"HTTP_PROXY", std::string("http://upper:2222")};
+        const ScopedEnvironmentVariable httpsLower{"https_proxy", std::nullopt};
+        const ScopedEnvironmentVariable httpsUpper{"HTTPS_PROXY", std::string("http://upper-https:2223")};
+        const ScopedEnvironmentVariable noLower{"no_proxy", std::nullopt};
+        const ScopedEnvironmentVariable noUpper{"NO_PROXY", std::string("upper.example")};
 
         const HttpProxyPolicy frozen = applyProxyEnvironment(HttpProxyPolicy{});
-        EXPECT_EQ(frozen.httpProxy, "http://upper:2222") << "大写 HTTP_PROXY 没有被识别";
+        EXPECT_TRUE(frozen.httpProxy.empty()) << "大写 HTTP_PROXY 被当成配置：CGI 把请求头折成环境变量时会把流量引到攻击者指定的代理";
+        EXPECT_EQ(frozen.httpsProxy, "http://upper-https:2223") << "大写 HTTPS_PROXY 没有被识别";
+        EXPECT_EQ(frozen.noProxy, "upper.example") << "大写 NO_PROXY 没有被识别";
     }
 
     /**

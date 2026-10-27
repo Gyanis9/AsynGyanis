@@ -100,16 +100,37 @@ namespace AsynGyanis::Net
             return decoded;
         }
 
-        /// 读一对同名环境变量（小写优先，空串按未设置）；两条通道与 ProcessInfo 的读写口径一致
-        std::optional<std::string> readProxyEnvironmentValue(const char *const lowerName, const char *const upperName)
+        /// 按原名逐字读环境变量：Windows 的查询不分大小写，单查小写名会命中 HTTP_PROXY，只能整表枚举后按原名精确比较；空串按未设置
+        std::optional<std::string> readEnvironmentVariableExactly(const std::string &name)
         {
-            if (const std::optional<std::string> lower = Platform::ProcessInfo::environmentVariable(lowerName); lower.has_value() && !lower->empty())
+            for (const auto &[variableName, value]: Platform::ProcessInfo::environmentVariablesWithPrefix(name))
+            {
+                if (variableName != name)
+                {
+                    continue;
+                }
+                if (value.empty())
+                {
+                    return std::nullopt;
+                }
+                return value;
+            }
+            return std::nullopt;
+        }
+
+        /// 读同名环境变量（小写优先，空串按未设置）；upperName 为空表示只认小写
+        std::optional<std::string> readProxyEnvironmentValue(const char *const lowerName, const char *const upperName = nullptr)
+        {
+            if (std::optional<std::string> lower = readEnvironmentVariableExactly(lowerName); lower.has_value())
             {
                 return lower;
             }
-            if (const std::optional<std::string> upper = Platform::ProcessInfo::environmentVariable(upperName); upper.has_value() && !upper->empty())
+            if (upperName != nullptr)
             {
-                return upper;
+                if (std::optional<std::string> upper = readEnvironmentVariableExactly(upperName); upper.has_value())
+                {
+                    return upper;
+                }
             }
             return std::nullopt;
         }
@@ -208,7 +229,8 @@ namespace AsynGyanis::Net
         }
         if (policy.httpProxy.empty())
         {
-            if (std::optional<std::string> value = readProxyEnvironmentValue("http_proxy", "HTTP_PROXY"); value.has_value())
+            // 只认小写：大写 HTTP_PROXY 是 CGI 把请求头折成环境变量的产物，认它等于重新打开 httpoxy
+            if (std::optional<std::string> value = readProxyEnvironmentValue("http_proxy"); value.has_value())
             {
                 policy.httpProxy = std::move(*value);
             }
