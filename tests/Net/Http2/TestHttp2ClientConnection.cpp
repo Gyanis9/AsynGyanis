@@ -2065,6 +2065,50 @@ namespace AsynGyanis::Net
     }
 
     /**
+     * @brief 钉住：HEAD、204、304 的响应收到 DATA 时按畸形响应 RST，不把字节 append 进正文
+     * @details RFC 9110 §6.4.1 规定 HEAD、1xx、204、304 不带内容；RFC 9113 §8.1.1 把额外帧列为
+     *          畸形，并要求按流错误 PROTOCOL_ERROR 处置。收下这些字节等于让调用方拿到一份规范
+     *          明确说不可能存在的正文。
+     */
+    TEST(Http2ClientConnection, RejectsDataOnResponsesThatCannotCarryContent)
+    {
+        const auto runCase = [](const std::string &method, const std::string &statusCode)
+        {
+            HpackEncoder      peerEncoder;
+            const std::string headerBlock = peerEncoder.encode({HpackHeaderField{":status", statusCode}});
+            const std::string script =
+                    makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 1U, headerBlock) + makeFrame(Http2FrameType::Data, kHttp2FlagEndStream, 1U, "sneaky");
+            return runScriptedResponse(method, script);
+        };
+
+        for (const auto &[method, statusCode]: std::vector<std::pair<std::string, std::string>>{{"HEAD", "200"}, {"GET", "204"}, {"GET", "304"}})
+        {
+            const ScriptedResponseRun run = runCase(method, statusCode);
+            EXPECT_TRUE(run.outcome.isStarted) << method << " " << statusCode << "：前奏没走完";
+            EXPECT_NE(run.outcome.errorMessage.find("DATA"), std::string::npos) << method << " " << statusCode << "：" << run.outcome.errorMessage;
+            expectResetForStreamOne(run.received, Http2ErrorCode::ProtocolError);
+            EXPECT_TRUE(run.outcome.isHealthyAtEnd) << method << " " << statusCode << "：一条流的畸形响应不该把整条连接判死";
+        }
+    }
+
+    /**
+     * @brief 钉住：最终状态码还没到就收到 DATA 同样按畸形响应 RST
+     * @details RFC 9113 §8.1 要求响应以带最终状态码的 HEADERS 收尾；103 之后直接来 DATA，
+     *          说明这段字节不属于任何一份可交付的响应。
+     */
+    TEST(Http2ClientConnection, RejectsDataBeforeFinalResponseHeaders)
+    {
+        HpackEncoder      peerEncoder;
+        const std::string interimBlock = peerEncoder.encode({HpackHeaderField{":status", "103"}});
+        const std::string script = makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 1U, interimBlock) + makeFrame(Http2FrameType::Data, kHttp2FlagEndStream, 1U, "early");
+        const ScriptedResponseRun run = runScriptedResponse("GET", script);
+        EXPECT_TRUE(run.outcome.isStarted) << "前奏没走完，请求根本没上路";
+        EXPECT_NE(run.outcome.errorMessage.find("DATA"), std::string::npos) << run.outcome.errorMessage;
+        expectResetForStreamOne(run.received, Http2ErrorCode::ProtocolError);
+        EXPECT_TRUE(run.outcome.isHealthyAtEnd) << "一条流的畸形响应不该把整条连接判死";
+    }
+
+    /**
      * @brief 过渡响应（1xx）要照收照解、但不算响应：字段丢弃，最终响应照常交付
      * @details RFC 9110 §15.2「客户端必须能解析最终响应之前收到的一条或多条 1xx」，§15.2.1 说 100 那条
      *          「客户端应当继续发请求并丢弃它」。h2 侧过去靠「带 :status 的那一段就清空旧头部」顺带把 1xx

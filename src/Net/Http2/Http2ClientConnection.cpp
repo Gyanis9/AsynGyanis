@@ -877,6 +877,18 @@ namespace AsynGyanis::Net
             return true;
         }
         stream.response.isAnyByteReceived = true;
+        const bool isBodylessResponse     = stream.isHeadRequest || stream.response.statusCode == 204 || stream.response.statusCode == 304;
+        if (!stream.isFinalStatusReceived || isBodylessResponse)
+        {
+            // RFC 9110 §6.4.1：HEAD、1xx、204、304 不带内容；RFC 9113 §8.1.1 把额外帧列为畸形响应。
+            // 收下就是让调用方拿到一份规范明确说不可能存在的正文。只结这条流，连接留给别的流
+            rejectStreamAsMalformedResponse(stream, std::format("流 {} 收到了不该有的 DATA：{}。RFC 9113 §8.1.1 要求按畸形响应处置，"
+                                                                "RFC 9110 §6.4.1 规定 HEAD、1xx、204、304 不带内容",
+                                                                streamId, !stream.isFinalStatusReceived ? "最终状态码还没到" : "响应按方法或状态码定义为无正文"));
+            // 越界这一批仍占着连接窗口：收下不还就是让整条连接的窗口一路漏
+            creditConnectionWindow(flowControlByteCount);
+            return true;
+        }
         // 上限按累计收到的字节判：挂了接收口时正文交一批就腾空一批，只量缓冲的话一道闸门
         // 就只剩「一次能堆多大」，对端可以一直发下去。正文只算业务字节（padding 已由帧层剥掉），
         // 与窗口那条账刻意分开：padding 占过窗口，却不该占调用方的正文胃口
