@@ -43,6 +43,7 @@ namespace AsynGyanis::Net
 {
     namespace
     {
+#if ASYN_PLATFORM_WIN32
         /// 两个名字是否只差 ASCII 大小写
         bool equalsIgnoreCase(const std::string_view left, const std::string_view right) noexcept
         {
@@ -61,6 +62,7 @@ namespace AsynGyanis::Net
             }
             return true;
         }
+#endif
 
         /**
          * @brief 进程环境变量的临时改写：析构恢复原状（含「原本没有这条」）
@@ -296,14 +298,21 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 大写 HTTP_PROXY 按 httpoxy 口径忽略；HTTPS_PROXY 与 NO_PROXY 仍认大写
-     * @details 夹具在 Windows 上按大小写不敏感地清掉同名条目，因此这里的声明顺序不参与语义：
-     *          先撤小写、后设大写与反过来写得到同一份环境。设完之后再读一遍环境表，把「此刻
-     *          表里实际是哪条拼写」钉住，免得用例靠赋值顺序的副作用凑出结论。
+     * @details Windows 上 HTTP_PROXY 只声明一条（大写）：夹具构造时先按大小写不敏感地撤掉同名
+     *          的全部变体，再按请求的拼写写入，因此表里只剩大写这一条，不存在两条声明谁先谁后
+     *          的问题。POSIX 上大小写是两个不同的变量，两条声明各自动自己那一条，互不覆盖。
+     *          设完之后再读一遍环境表，把「此刻表里实际是哪条拼写」钉住，免得用例靠赋值顺序
+     *          的副作用凑出结论。
      */
     TEST(HttpProxyPolicy, IgnoresUppercaseHttpProxyButKeepsUppercaseHttpsAndNoProxy)
     {
+#if ASYN_PLATFORM_WIN32
+        // 同名条目按大小写不敏感处理，小写的删除声明会把刚设的大写条目一并撤掉
+        const ScopedEnvironmentVariable httpUpper{"HTTP_PROXY", std::string("http://upper:2222")};
+#else
         const ScopedEnvironmentVariable httpLower{"http_proxy", std::nullopt};
         const ScopedEnvironmentVariable httpUpper{"HTTP_PROXY", std::string("http://upper:2222")};
+#endif
         const ScopedEnvironmentVariable httpsLower{"https_proxy", std::nullopt};
         const ScopedEnvironmentVariable httpsUpper{"HTTPS_PROXY", std::string("http://upper-https:2223")};
         const ScopedEnvironmentVariable noLower{"no_proxy", std::nullopt};
