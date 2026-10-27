@@ -15,6 +15,8 @@
  * @note 键集是「按 kid 查表」的冻结快照：刷新成功时整份原子换入，读侧永远看到某一次完整结果，
  *       不会读到拉取到一半的半份键集。拉取失败保留旧快照（宁可用略旧的键继续服务，也不在
  *       签发方短暂抖动时把全部请求打回）——失败原因进 lastError()。
+ *       快照超过 `maximumKeySetAge` 后不再参与验签（fail-closed），并由 verify 侧请求后台提前刷新；
+ *       该字段为 0 时保留旧行为（不设陈旧上限）。
  * @warning 本件在 `loop` 上挂一条长期协程，帧由本对象持有；`loop` 必须比本对象活得久。
  *          析构发生在协程挂起期间是安全的（挂起的帧可销毁，等待器随帧一起撤销）；
  *          但在「首次投递已排进循环队列、尚未被消费」的窗口里析构是禁止用法——投出去的句柄
@@ -51,10 +53,11 @@ namespace AsynGyanis::Net
      */
     struct JwksKeyProviderOptions
     {
-        std::string               jwksUrl;                   ///< JWKS 端点（必填；https，或回环地址上的 http）
-        std::chrono::seconds      refreshInterval{300};      ///< 后台轮换周期
-        std::chrono::milliseconds requestTimeout{5000};      ///< 单次拉取超时
-        std::chrono::milliseconds refreshRequestSlice{1000}; ///< 等待周期时的醒来粒度（未知 kid 触发的提前刷新以它为上限；必须为正，非正会让轮换忙等）
+        std::string               jwksUrl;                                 ///< JWKS 端点（必填；https，或回环地址上的 http）
+        std::chrono::seconds      refreshInterval{300};                    ///< 后台轮换周期
+        std::chrono::milliseconds requestTimeout{5000};                    ///< 单次拉取超时
+        std::chrono::milliseconds refreshRequestSlice{1000};               ///< 等待周期时的醒来粒度（未知 kid 触发的提前刷新以它为上限；必须为正，非正会让轮换忙等）
+        std::chrono::milliseconds maximumKeySetAge{std::chrono::hours{1}}; ///< 密钥集最长陈旧时间；0 表示不设上限
     };
 
     /**
@@ -69,7 +72,7 @@ namespace AsynGyanis::Net
         /**
          * @brief 起一个供给器并立即发起首次拉取（异步，不阻塞调用方）
          * @param loop 事件循环；必须比返回的供给器活得久
-         * @param options 取值；jwksUrl 为空或不是 https 且不在回环地址上、refreshInterval 非正、requestTimeout 非正或 refreshRequestSlice 非正即抛
+         * @param options 取值；jwksUrl 为空或不是 https 且不在回环地址上、refreshInterval 非正、requestTimeout 非正、refreshRequestSlice 非正或 maximumKeySetAge 为负即抛
          * @return std::shared_ptr<JwksKeyProvider> 供给器
          * @throws Base::InvalidArgumentException 取值缺失、端点不满足安全传输要求或明显非法
          * @note 首次拉取完成前 verify() 一律拒（键集为空）——启动期的短暂拒绝好过在 verify 里
@@ -118,6 +121,13 @@ namespace AsynGyanis::Net
         /// 冻结的键集：kid → 公钥（不可变；刷新成功时整份原子换入）
         using KeySet = std::unordered_map<std::string, std::shared_ptr<EVP_PKEY>>;
 
+        /// 键集与它成功拉取的时刻：verify 据此判陈旧，读侧仍只做一次原子读
+        struct KeySnapshot
+        {
+            std::shared_ptr<const KeySet>         keys;
+            std::chrono::steady_clock::time_point fetchedAt{};
+        };
+
         /// 后台循环：拉取 → 分片等待（被未知 kid 请求时提前醒）→ 再拉取
         Core::Task<void> refreshLoop();
 
@@ -133,7 +143,7 @@ namespace AsynGyanis::Net
         std::optional<Core::Task<void>> m_refreshTask; ///< 后台循环的帧（Task 无默认构造，故包一层；挂起期间析构安全）
 
         /// 当前键集快照（不可变）：verify 走原子读、刷新走原子换入，读写两侧都无锁
-        std::atomic<std::shared_ptr<const KeySet>> m_keys;
+        std::atomic<std::shared_ptr<const KeySnapshot>> m_keys;
 
         /// 「有未知 kid 来过，请提前刷新」的请求标记（verify 侧置位、后台循环取走）
         mutable std::atomic<bool> m_refreshRequested{false};

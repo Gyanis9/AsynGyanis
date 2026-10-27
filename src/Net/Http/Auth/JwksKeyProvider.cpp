@@ -43,6 +43,10 @@ namespace AsynGyanis::Net
         {
             throw Base::InvalidArgumentException("JwksKeyProvider: refreshRequestSlice 必须为正——零或负的分片会让周期等待立即返回，把轮换变成忙等");
         }
+        if (options.maximumKeySetAge.count() < 0)
+        {
+            throw Base::InvalidArgumentException("JwksKeyProvider: maximumKeySetAge 不能为负（0 表示不设上限）");
+        }
 
         std::shared_ptr<JwksKeyProvider> provider(new JwksKeyProvider(loop, std::move(options)));
 
@@ -122,7 +126,10 @@ namespace AsynGyanis::Net
         }
 
         // 整份原子换入：读侧要么看到旧快照、要么看到新快照，不会看到半份
-        m_keys.store(std::move(parsedKeys));
+        auto snapshot       = std::make_shared<KeySnapshot>();
+        snapshot->keys      = std::move(parsedKeys);
+        snapshot->fetchedAt = std::chrono::steady_clock::now();
+        m_keys.store(std::move(snapshot));
         recordFailure("");
     }
 
@@ -164,19 +171,27 @@ namespace AsynGyanis::Net
             return "JWT 的签名算法不是 RS256（本件只认 RS256，alg=none 与 HS256 一律拒）";
         }
 
-        const std::shared_ptr<const KeySet> keys = m_keys.load();
-        if (keys == nullptr)
+        const std::shared_ptr<const KeySnapshot> snapshot = m_keys.load();
+        if (snapshot == nullptr || snapshot->keys == nullptr)
         {
             return "JWKS 尚未成功拉取过（首次拉取还没完成或一直失败），无法验签";
         }
+        if (m_options.maximumKeySetAge.count() > 0 && std::chrono::steady_clock::now() - snapshot->fetchedAt > m_options.maximumKeySetAge)
+        {
+            // 拉取失败保留旧快照是有意的，但没有上限就等于撤销过的旧键一直可用；
+            // 这里 fail-closed，并请后台立即再拉一次
+            m_refreshRequested.store(true);
+            return "JWKS 密钥集已陈旧超过 " + std::to_string(m_options.maximumKeySetAge.count()) + " 毫秒：拒绝验签并已请求后台刷新";
+        }
+        const KeySet &keys = *snapshot->keys;
 
         // 读 kid 也走不抛的读取口：字段存在但类型不是字符串时 value() 会抛 type_error，
         // 与上面 alg 同一套判据——按「没带 kid」处理，落到遍历键集那一路
         const std::string kid = optionalJsonString(header, "kid").value_or(std::string{});
         if (!kid.empty())
         {
-            const auto key = keys->find(kid);
-            if (key == keys->end())
+            const auto key = keys.find(kid);
+            if (key == keys.end())
             {
                 // 轮换的先导信号：请求后台提前刷新一次，本次仍按现有键集拒绝（不阻塞本请求）
                 m_refreshRequested.store(true);
@@ -190,7 +205,7 @@ namespace AsynGyanis::Net
         }
 
         // 头里没带 kid（单键服务常见）：遍历当前全部键，任一验过即过；都不行为才拒
-        for (const auto &[keyId, publicKey]: *keys)
+        for (const auto &[keyId, publicKey]: keys)
         {
             if (verifyRs256(*parsed, publicKey.get()))
             {
@@ -202,8 +217,8 @@ namespace AsynGyanis::Net
 
     std::size_t JwksKeyProvider::cachedKeyCount() const noexcept
     {
-        const std::shared_ptr<const KeySet> keys = m_keys.load();
-        return keys != nullptr ? keys->size() : 0;
+        const std::shared_ptr<const KeySnapshot> snapshot = m_keys.load();
+        return snapshot != nullptr && snapshot->keys != nullptr ? snapshot->keys->size() : 0;
     }
 
     std::string JwksKeyProvider::lastError() const

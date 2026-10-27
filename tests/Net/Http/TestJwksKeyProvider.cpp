@@ -1,6 +1,7 @@
 // JwksKeyProvider 的用例：本地起一个「最小 JWKS 对端」（后台线程、回固定 JSON），主线程跑事件循环。
 // 覆盖场景：
 // - FetchesKeysAndVerifiesSignedToken（首次拉取 → 缓存可见 → 真令牌验过）
+// - RejectsStaleKeySetAfterMaximumAge（快照超过陈旧上限即拒，快照本身不丢）
 // - UnknownKidRequestsEarlierRefresh（未知 kid 拒 → 请求提前刷新 → 换键集后轮上）
 // - MalformedKeyFieldsAreSkippedInsteadOfKillingTheRefreshLoop（坏字段只跳过那条键，轮换照常）
 // - UnreachableEndpointReportsFailureAndRefusesBeforeFirstFetch（拉不到：lastError 有因、verify 拒）
@@ -407,6 +408,40 @@ namespace AsynGyanis::Net
         expectations.audience                    = "https://api.example";
         const std::optional<std::string> outcome = provider->verify(token, expectations, TimePoint{std::chrono::seconds{kNowSeconds}});
         EXPECT_FALSE(outcome.has_value()) << *outcome;
+    }
+
+    TEST(JwksKeyProviderTest, RejectsStaleKeySetAfterMaximumAge)
+    {
+        const std::shared_ptr<EVP_PKEY> signingKey = generateRsaKeyPair();
+        ASSERT_NE(signingKey, nullptr);
+        const auto modulusExponent = exportModulusExponent(signingKey.get());
+
+        MiniJwksServer server;
+        server.setBody(jwksDocument("k1", modulusExponent));
+        ASSERT_TRUE(server.start());
+
+        Core::EventLoop loop;
+        auto            provider = JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl             = "http://127.0.0.1:" + std::to_string(server.port()) + "/jwks",
+                                                                                       .refreshInterval     = std::chrono::seconds{60},
+                                                                                       .refreshRequestSlice = std::chrono::milliseconds{50},
+                                                                                       .maximumKeySetAge    = std::chrono::milliseconds{100}});
+
+        bool cacheReady = false;
+        runControlTask(loop, waitUntilAndStop(loop, [&provider] { return provider->cachedKeyCount() > 0; }, cacheReady));
+        ASSERT_TRUE(cacheReady) << "首次拉取没有在期限内完成，lastError=" << provider->lastError();
+
+        const std::string    token = makeToken("k1", signingKey.get(), kNowSeconds + 3600);
+        JwtClaimExpectations expectations;
+        expectations.issuer     = "https://issuer.example";
+        expectations.audience   = "https://api.example";
+        const auto freshOutcome = provider->verify(token, expectations, TimePoint{std::chrono::seconds{kNowSeconds}});
+        EXPECT_FALSE(freshOutcome.has_value()) << *freshOutcome;
+
+        std::this_thread::sleep_for(std::chrono::milliseconds{160});
+        const auto staleOutcome = provider->verify(token, expectations, TimePoint{std::chrono::seconds{kNowSeconds}});
+        ASSERT_HAS_VALUE(staleOutcome);
+        EXPECT_NE(staleOutcome->find("陈旧"), std::string::npos) << *staleOutcome;
+        EXPECT_EQ(provider->cachedKeyCount(), 1U) << "陈旧判定不该丢掉快照";
     }
 
     TEST(JwksKeyProviderTest, UnknownKidRequestsEarlierRefresh)

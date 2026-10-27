@@ -2,7 +2,7 @@
 # 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。
 # 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。
 # version=1.0.0
-# headers=311 entries=9218
+# headers=311 entries=9224
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64Decode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64UrlDecode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::string base64Encode(std::string_view bytes)
@@ -3404,14 +3404,18 @@ src/Net/Http/Auth/JwksKeyProvider.h	class ASYN_NET_API JwksKeyProvider
 src/Net/Http/Auth/JwksKeyProvider.h	mutable std::atomic<bool> m_refreshRequested
 src/Net/Http/Auth/JwksKeyProvider.h	mutable std::mutex m_errorMutex
 src/Net/Http/Auth/JwksKeyProvider.h	namespace AsynGyanis::Net
-src/Net/Http/Auth/JwksKeyProvider.h	std::atomic<std::shared_ptr<const KeySet>> m_keys
+src/Net/Http/Auth/JwksKeyProvider.h	std::atomic<std::shared_ptr<const KeySnapshot>> m_keys
+src/Net/Http/Auth/JwksKeyProvider.h	std::chrono::milliseconds maximumKeySetAge
 src/Net/Http/Auth/JwksKeyProvider.h	std::chrono::milliseconds refreshRequestSlice
 src/Net/Http/Auth/JwksKeyProvider.h	std::chrono::milliseconds requestTimeout
 src/Net/Http/Auth/JwksKeyProvider.h	std::chrono::seconds refreshInterval
+src/Net/Http/Auth/JwksKeyProvider.h	std::chrono::steady_clock::time_point fetchedAt
 src/Net/Http/Auth/JwksKeyProvider.h	std::optional<Core::Task<void>> m_refreshTask
+src/Net/Http/Auth/JwksKeyProvider.h	std::shared_ptr<const KeySet> keys
 src/Net/Http/Auth/JwksKeyProvider.h	std::string jwksUrl
 src/Net/Http/Auth/JwksKeyProvider.h	std::string m_lastError
 src/Net/Http/Auth/JwksKeyProvider.h	struct JwksKeyProviderOptions
+src/Net/Http/Auth/JwksKeyProvider.h	struct KeySnapshot
 src/Net/Http/Auth/JwksKeyProvider.h	using Core::EventLoop
 src/Net/Http/Auth/JwksKeyProvider.h	using Core::Timer
 src/Net/Http/Auth/JwksKeyProvider.h	using KeySet = std::unordered_map<std::string, std::shared_ptr<EVP_PKEY>>
