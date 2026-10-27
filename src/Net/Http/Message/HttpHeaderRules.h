@@ -306,8 +306,8 @@ namespace AsynGyanis::Net
 
     /// 查询串里按凭据对待的键：只遮值，键名保留下来便于定位是哪一个参数
     inline constexpr std::array<std::string_view, 20> kSensitiveQueryParameterNames = {
-            "token",        "access_token", "refresh_token", "id_token",  "api_key",         "apikey",         "password", "passwd", "secret", "client_secret",
-            "sig",          "signature",    "auth",          "jwt",       "code",             "state",          "code_verifier", "session_state", "assertion", "client_assertion"};
+            "token", "access_token", "refresh_token", "id_token", "api_key", "apikey", "password",      "passwd",        "secret",    "client_secret",
+            "sig",   "signature",    "auth",          "jwt",      "code",    "state",  "code_verifier", "session_state", "assertion", "client_assertion"};
 
     /**
      * @brief 还原查询键里的百分号转义，供敏感键名比较使用
