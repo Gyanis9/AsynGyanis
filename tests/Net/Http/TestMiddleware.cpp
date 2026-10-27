@@ -639,6 +639,9 @@ namespace AsynGyanis::Net
         EXPECT_EQ(redactSensitiveQueryParameters("/x?token=abc#frag"), "/x?token=***#frag");
         EXPECT_EQ(redactSensitiveQueryParameters("/x?token=abc;detail=1"), "/x?token=***;detail=1");
         EXPECT_EQ(redactUrlForDiagnostics("http://alice:secret@example.com/x?token=abc"), "http://***@example.com/x?token=***");
+        EXPECT_EQ(redactSensitiveQueryParameters("/cb?code=abc&state=xyz&code_verifier=ver"), "/cb?code=***&state=***&code_verifier=***");
+        EXPECT_EQ(redactSensitiveQueryParameters("/cb?client_assertion=a&assertion=b&session_state=c"), "/cb?client_assertion=***&assertion=***&session_state=***");
+        EXPECT_EQ(redactSensitiveQueryParameters("/x?status_code=200&codec=h264"), "/x?status_code=200&codec=h264") << "OAuth 键名之外的同形词不能误遮";
     }
 
     // ============================================================================
