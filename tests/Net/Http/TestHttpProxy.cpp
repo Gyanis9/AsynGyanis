@@ -37,48 +37,115 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace AsynGyanis::Net
 {
     namespace
     {
-        /// 进程环境变量的临时改写：析构恢复原值（含「原本没有这条」）
+        /// 两个名字是否只差 ASCII 大小写
+        bool equalsIgnoreCase(const std::string_view left, const std::string_view right) noexcept
+        {
+            if (left.size() != right.size())
+            {
+                return false;
+            }
+            for (std::size_t index = 0; index < left.size(); ++index)
+            {
+                const char leftLower  = (left[index] >= 'A' && left[index] <= 'Z') ? static_cast<char>(left[index] - 'A' + 'a') : left[index];
+                const char rightLower = (right[index] >= 'A' && right[index] <= 'Z') ? static_cast<char>(right[index] - 'A' + 'a') : right[index];
+                if (leftLower != rightLower)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /**
+         * @brief 进程环境变量的临时改写：析构恢复原状（含「原本没有这条」）
+         * @details Windows 的环境变量名不分大小写：表里已有 HTTP_PROXY 时再设 http_proxy，改的是
+         *          同一条记录、拼写仍是 HTTP_PROXY，被测的精确名匹配因此读不到小写名。构造时先记下
+         *          同名的全部拼写变体，整组撤掉后再按请求的拼写写入；析构时同样先撤掉当前的全部变体，
+         *          再按记录的顺序逐条写回原拼写。POSIX 上大小写是不同变量，只动请求的那一条。
+         * @note Windows 上「值为空」在环境块里等于「不存在」，这类条目按删除写回
+         */
         class ScopedEnvironmentVariable
         {
         public:
             ScopedEnvironmentVariable(std::string name, const std::optional<std::string> &value) : m_name(std::move(name))
             {
-                m_previous = Platform::ProcessInfo::environmentVariable(m_name);
+#if ASYN_PLATFORM_WIN32
+                for (const auto &[variableName, variableValue]: Platform::ProcessInfo::environmentVariablesWithPrefix(""))
+                {
+                    if (equalsIgnoreCase(variableName, m_name))
+                    {
+                        m_previous.emplace_back(variableName, variableValue);
+                    }
+                }
+#else
+                if (std::optional<std::string> previous = Platform::ProcessInfo::environmentVariable(m_name); previous.has_value())
+                {
+                    m_previous.emplace_back(m_name, std::move(*previous));
+                }
+#endif
+                eraseCaseVariants();
                 apply(value);
             }
 
             ~ScopedEnvironmentVariable()
             {
-                apply(m_previous);
+                eraseCaseVariants();
+                for (const auto &[variableName, variableValue]: m_previous)
+                {
+                    writeEntry(variableName, variableValue);
+                }
             }
 
             ScopedEnvironmentVariable(const ScopedEnvironmentVariable &)            = delete;
             ScopedEnvironmentVariable &operator=(const ScopedEnvironmentVariable &) = delete;
 
         private:
-            void apply(const std::optional<std::string> &value)
+            /// 撤掉当前环境里与该名字同名（Windows 上含大小写不同的拼写）的全部条目
+            void eraseCaseVariants()
             {
 #if ASYN_PLATFORM_WIN32
-                // 与 ProcessInfo::environmentVariable() 的读侧同一条 CRT 通道（_dupenv_s ↔ _putenv_s）
-                static_cast<void>(::_putenv_s(m_name.c_str(), value.has_value() ? value->c_str() : ""));
-#else
-                if (value.has_value())
+                for (const auto &[variableName, variableValue]: Platform::ProcessInfo::environmentVariablesWithPrefix(""))
                 {
-                    static_cast<void>(::setenv(m_name.c_str(), value->c_str(), 1));
-                } else
-                {
-                    static_cast<void>(::unsetenv(m_name.c_str()));
+                    if (equalsIgnoreCase(variableName, m_name))
+                    {
+                        static_cast<void>(::_putenv_s(variableName.c_str(), ""));
+                    }
                 }
+#else
+                static_cast<void>(::unsetenv(m_name.c_str()));
 #endif
             }
 
-            std::string                m_name;
-            std::optional<std::string> m_previous;
+            /// 按给定拼写写一条；空值在 Windows 上即删除
+            static void writeEntry(const std::string &variableName, const std::string &variableValue)
+            {
+#if ASYN_PLATFORM_WIN32
+                // 与 ProcessInfo::environmentVariable() 的读侧同一条 CRT 通道（_dupenv_s ↔ _putenv_s）
+                static_cast<void>(::_putenv_s(variableName.c_str(), variableValue.c_str()));
+#else
+                static_cast<void>(::setenv(variableName.c_str(), variableValue.c_str(), 1));
+#endif
+            }
+
+            void apply(const std::optional<std::string> &value)
+            {
+                if (value.has_value())
+                {
+                    writeEntry(m_name, *value);
+                } else
+                {
+                    eraseCaseVariants();
+                }
+            }
+
+            std::string                                      m_name;     ///< 请求的拼写
+            std::vector<std::pair<std::string, std::string>> m_previous; ///< 进入前的同名条目（Windows 上含全部拼写变体）
         };
     } // namespace
 
@@ -229,6 +296,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 大写 HTTP_PROXY 按 httpoxy 口径忽略；HTTPS_PROXY 与 NO_PROXY 仍认大写
+     * @details 夹具在 Windows 上按大小写不敏感地清掉同名条目，因此这里的声明顺序不参与语义：
+     *          先撤小写、后设大写与反过来写得到同一份环境。设完之后再读一遍环境表，把「此刻
+     *          表里实际是哪条拼写」钉住，免得用例靠赋值顺序的副作用凑出结论。
      */
     TEST(HttpProxyPolicy, IgnoresUppercaseHttpProxyButKeepsUppercaseHttpsAndNoProxy)
     {
@@ -239,11 +309,92 @@ namespace AsynGyanis::Net
         const ScopedEnvironmentVariable noLower{"no_proxy", std::nullopt};
         const ScopedEnvironmentVariable noUpper{"NO_PROXY", std::string("upper.example")};
 
+#if ASYN_PLATFORM_WIN32
+        // Windows 的查询不分大小写，两种拼写无法共存：同名条目应当只剩大写那一条
+        std::size_t httpProxyEntryCount = 0;
+        for (const auto &[variableName, variableValue]: Platform::ProcessInfo::environmentVariablesWithPrefix(""))
+        {
+            if (equalsIgnoreCase(variableName, "http_proxy"))
+            {
+                ++httpProxyEntryCount;
+                EXPECT_EQ(variableName, "HTTP_PROXY") << "用例前提不成立：表里不是后设的大写拼写";
+                EXPECT_EQ(variableValue, "http://upper:2222");
+            }
+        }
+        EXPECT_EQ(httpProxyEntryCount, 1U) << "同名条目不止一条，用例前提不成立";
+#endif
+
         const HttpProxyPolicy frozen = applyProxyEnvironment(HttpProxyPolicy{});
         EXPECT_TRUE(frozen.httpProxy.empty()) << "大写 HTTP_PROXY 被当成配置：CGI 把请求头折成环境变量时会把流量引到攻击者指定的代理";
         EXPECT_EQ(frozen.httpsProxy, "http://upper-https:2223") << "大写 HTTPS_PROXY 没有被识别";
         EXPECT_EQ(frozen.noProxy, "upper.example") << "大写 NO_PROXY 没有被识别";
     }
+
+#if !ASYN_PLATFORM_WIN32
+    /**
+     * @brief 两种拼写并存时小写优先（头文件写明的契约）
+     * @details 只在 POSIX 上成立：Windows 的环境变量名不分大小写，两条拼写不可能同时存在。
+     *          证伪：读侧退化成「单次查询 + 大写兜底」，这条用例会取到大写那条的地址。
+     */
+    TEST(HttpProxyPolicy, LowercaseProxyVariableWinsWhenBothSpellingsCoexist)
+    {
+        const ScopedEnvironmentVariable httpLower{"http_proxy", std::string("http://lower:1111")};
+        const ScopedEnvironmentVariable httpUpper{"HTTP_PROXY", std::string("http://upper:2222")};
+        const ScopedEnvironmentVariable httpsLower{"https_proxy", std::string("http://lower-https:3333")};
+        const ScopedEnvironmentVariable httpsUpper{"HTTPS_PROXY", std::string("http://upper-https:4444")};
+        const ScopedEnvironmentVariable noLower{"no_proxy", std::string("lower.example")};
+        const ScopedEnvironmentVariable noUpper{"NO_PROXY", std::string("upper.example")};
+
+        const HttpProxyPolicy frozen = applyProxyEnvironment(HttpProxyPolicy{});
+        EXPECT_EQ(frozen.httpProxy, "http://lower:1111") << "大写 HTTP_PROXY 压过了小写那条";
+        EXPECT_EQ(frozen.httpsProxy, "http://lower-https:3333") << "大写 HTTPS_PROXY 压过了小写那条";
+        EXPECT_EQ(frozen.noProxy, "lower.example") << "大写 NO_PROXY 压过了小写那条";
+    }
+#endif
+
+#if ASYN_PLATFORM_WIN32
+    /**
+     * @brief Windows：宿主已有的 HTTP_PROXY 会被夹具整条撤掉，小写赋值真的得到小写拼写
+     * @details 这正是宿主设了 HTTP_PROXY 时相关系例会红的根因：_putenv_s 只改已有条目的取值、
+     *          拼写不变。用例先造出「宿主已有大写条目」的局面，再设小写，读回环境表确认拼写
+     *          与取值；离开内层作用域后还原成原来那条大写条目。
+     */
+    TEST(HttpProxyPolicy, ScopedEnvironmentVariableIsolatesCaseVariantsOnWindows)
+    {
+        const ScopedEnvironmentVariable ambientUpper{"HTTP_PROXY", std::string("http://ambient:9999")};
+        {
+            const ScopedEnvironmentVariable lower{"http_proxy", std::string("http://lower:1111")};
+
+            std::size_t httpProxyEntryCount = 0;
+            for (const auto &[variableName, variableValue]: Platform::ProcessInfo::environmentVariablesWithPrefix(""))
+            {
+                if (equalsIgnoreCase(variableName, "http_proxy"))
+                {
+                    ++httpProxyEntryCount;
+                    EXPECT_EQ(variableName, "http_proxy") << "环境表里残留了大写拼写，被测的精确名匹配会读不到这条";
+                    EXPECT_EQ(variableValue, "http://lower:1111");
+                }
+            }
+            EXPECT_EQ(httpProxyEntryCount, 1U) << "同名条目应当只有一条";
+
+            const HttpProxyPolicy frozen = applyProxyEnvironment(HttpProxyPolicy{});
+            EXPECT_EQ(frozen.httpProxy, "http://lower:1111") << "小写拼写在表里，却仍没被读取";
+        }
+
+        // 还原的必须是原来那条大写拼写与取值，而不是留下小写
+        std::size_t restoredCount = 0;
+        for (const auto &[variableName, variableValue]: Platform::ProcessInfo::environmentVariablesWithPrefix(""))
+        {
+            if (equalsIgnoreCase(variableName, "http_proxy"))
+            {
+                ++restoredCount;
+                EXPECT_EQ(variableName, "HTTP_PROXY") << "还原时拼写变了";
+                EXPECT_EQ(variableValue, "http://ambient:9999") << "还原时取值变了";
+            }
+        }
+        EXPECT_EQ(restoredCount, 1U);
+    }
+#endif
 
     /**
      * @brief 每请求解析：按 scheme 选支、豁免表短路、坏地址报错（而非静默直连）、未配置直连
