@@ -2881,6 +2881,32 @@ namespace AsynGyanis::Net
         EXPECT_TRUE(withoutPath.takeRequests().empty());
         EXPECT_NE(expectStreamRejected(withoutPath, 1U).find(":path"), std::string::npos);
 
+        // 扩展 CONNECT 的 :path 存在但为空：RFC 9113 §8.3.1 要求 http/https 的 :path 非空
+        Http2Connection withEmptyPath;
+        completeHandshake(withEmptyPath);
+        std::string emptyPathBlock;
+        emptyPathBlock += hpackLiteralField(2, "CONNECT");
+        emptyPathBlock += hpackIndexedField(6);
+        emptyPathBlock += hpackLiteralField(":path", "");
+        emptyPathBlock += hpackLiteralField(1, "localhost");
+        emptyPathBlock += hpackLiteralField(":protocol", "websocket");
+        ASSERT_EQ(feed(withEmptyPath, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, emptyPathBlock)), Http2ConnectionFeedStatus::NeedMore);
+        EXPECT_TRUE(withEmptyPath.takeRequests().empty());
+        EXPECT_NE(expectStreamRejected(withEmptyPath, 1U).find(":path"), std::string::npos);
+
+        // 扩展 CONNECT 的 :path 不以 / 开头：与普通请求共用 origin-form 判据
+        Http2Connection withRelativePath;
+        completeHandshake(withRelativePath);
+        std::string relativePathBlock;
+        relativePathBlock += hpackLiteralField(2, "CONNECT");
+        relativePathBlock += hpackIndexedField(6);
+        relativePathBlock += hpackLiteralField(":path", "chat");
+        relativePathBlock += hpackLiteralField(1, "localhost");
+        relativePathBlock += hpackLiteralField(":protocol", "websocket");
+        ASSERT_EQ(feed(withRelativePath, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, relativePathBlock)), Http2ConnectionFeedStatus::NeedMore);
+        EXPECT_TRUE(withRelativePath.takeRequests().empty());
+        EXPECT_NE(expectStreamRejected(withRelativePath, 1U).find(":path"), std::string::npos);
+
         // 值不是 token：协议名有语法要求，不能原样放过
         Http2Connection withBadValue;
         completeHandshake(withBadValue);

@@ -1284,6 +1284,15 @@ namespace AsynGyanis::Net
                                           "这两个伪头（普通 CONNECT 恰好相反，要求省略它们）");
                     return false;
                 }
+                if (request.scheme.empty())
+                {
+                    writeError(errorText, ":scheme 的值为空：RFC 9113 §8.3.1 要求 http/https URI 的 :scheme 非空");
+                    return false;
+                }
+                if (!acceptRequestTargetPath(request.method, request.path, errorText))
+                {
+                    return false;
+                }
                 if (!hasAuthorityField || request.authority.empty())
                 {
                     writeError(errorText, "带 :protocol 的 CONNECT 缺少非空的 :authority：RFC 8441 §4 要求给出目标主机与端口");
