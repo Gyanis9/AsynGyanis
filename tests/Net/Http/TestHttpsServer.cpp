@@ -724,8 +724,8 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 用给定的出站 TLS 策略（可带客户端身份）GET 一次：自建客户端与循环，跑完即停
-     * @details 与 doHttpsGet 的差别只在客户端是哪一档：静态那一支没有承载策略的地方，用的是进程级
-     *          默认上下文；出站策略（信任库、握手段位）与客户端身份都挂在实例上，只有走实例入口
+     * @details 与 doHttpsGet 的差别只在客户端是哪一档：静态那一支没有承载策略的地方，每次请求
+     *          自己按默认策略新建上下文；出站策略（信任库、握手段位）与客户端身份都挂在实例上，只有走实例入口
      *          才看得到。循环刻意每次新建而不是让调用方复用：EventLoop 的停止请求是粘性的，第二次
      *          run() 会立刻返回，那时候的「空响应」就成了与 TLS 无关的假证据
      * @param url 目标地址
@@ -1239,10 +1239,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 临时把 SSL_CERT_FILE 指向某张证书，让出站客户端信任它
-     * @details 客户端只认系统 CA 库（SSL_CTX_set_default_verify_paths），而仓库夹具是自签的；
-     *          OpenSSL 解析默认路径时认 SSL_CERT_FILE 这个环境变量，于是用例借此把夹具证书
-     *          当成受信根。必须在进程内第一次 HTTPS 客户端请求之前设好——SSL_CTX 是那时
-     *          惰性创建并缓存的。析构还原原值（没设过就清掉）
+     * @details 客户端按默认策略新建 SSL_CTX，系统默认 CA 路径在那一刻现读，而仓库夹具是自签的；
+     *          这里借 SSL_CERT_FILE 把夹具证书当成受信根，请求发出前设好即可。析构还原原值
+     *          （没设过就清掉）
      */
     class ScopedTrustedCertificateFile
     {
@@ -1576,6 +1575,31 @@ namespace AsynGyanis::Net
         ASSERT_NE(response, nullptr) << "证书名字与请求的主机名一致，握手却被拒";
         EXPECT_EQ(response->statusCode, 200);
         EXPECT_NE(response->body.find("served-hello"), std::string::npos) << "正文：" << response->body;
+    }
+
+    /**
+     * @brief 钉住：静态入口每次请求现读信任库，不沿用进程里更早那次请求冻结的结果
+     * @details 第一台服务端用既不受信也不匹配主机名的夹具证书，静态入口必须失败；随后把回环证书
+     *          设为受信根，第二台用该证书的服务端必须成功。旧实现把首次的 SSL_CTX 缓存在进程里，
+     *          第二次仍拿旧信任库，红在「仍然失败」那一条。
+     */
+    TEST(HttpsServer, StaticClientReadsTrustStorePerRequest)
+    {
+        ASSERT_TRUE(std::filesystem::exists(kTestCertificatePath)) << "缺少自签证书夹具：" << kTestCertificatePath.string();
+        ASSERT_TRUE(std::filesystem::exists(kLoopbackCertificatePath)) << "缺少回环证书夹具：" << kLoopbackCertificatePath.string();
+
+        RunningHttpsServerFixture untrustedFixture(makeLongTimeoutLimits(), std::chrono::milliseconds{100}, {}, HttpParserLimits{}, {}, kTestCertificatePath, kTestKeyPath);
+        ASSERT_TRUE(untrustedFixture.awaitRunning(kWaitTimeout)) << "不受信服务端未进入接受循环";
+        const std::string untrustedUrl = "https://127.0.0.1:" + std::to_string(untrustedFixture.listeningPort()) + "/hello";
+        EXPECT_EQ(doHttpsGet(untrustedUrl), nullptr) << "自签且主机名不匹配的服务端，静态入口却连上了：对端证书校验没有生效";
+
+        RunningHttpsServerFixture trustedFixture(makeLongTimeoutLimits(), std::chrono::milliseconds{100}, {}, HttpParserLimits{}, {}, kLoopbackCertificatePath, kLoopbackKeyPath);
+        ASSERT_TRUE(trustedFixture.awaitRunning(kWaitTimeout)) << "回环证书服务端未进入接受循环";
+        const std::string url = "https://127.0.0.1:" + std::to_string(trustedFixture.listeningPort()) + "/hello";
+        const ScopedTrustedCertificateFile trustedCertificate(kLoopbackCertificatePath);
+        const std::unique_ptr<HttpClientResponse> response = doHttpsGet(url);
+        ASSERT_NE(response, nullptr) << "已把夹具证书设为受信根，静态入口仍拒：上下文沿用了上一次请求的冻结信任库";
+        EXPECT_EQ(response->statusCode, 200);
     }
 
     /**

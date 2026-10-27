@@ -314,7 +314,8 @@ namespace AsynGyanis::Net
          * @param poolConfig 池的规模参数：空闲多久收口、每个目标最多留几条、一条响应正文的字节上限
          * @note 这一支用默认档的出站 TLS：等价于把默认构造的 Core::TlsPolicy 交给下面那一支，
          *       即「按系统信任库校验对端证书与主机名、OpenSSL 默认套件与曲线」
-         * @note 静态的 get()/post()/send() 那一路仍走进程级默认上下文（它们没有承载策略的地方）
+         * @note 静态的 get()/post()/send() 没有承载策略的实例：每次请求按默认 TlsPolicy 新建一份
+         *       Client 角色上下文并开启对端校验，信任库按当时系统配置现读，不在进程内复用
          * @note 本头文件刻意只前向声明 TlsPolicy/TlsContext：把 OpenSSL 的伞文件拉进来会让
          *       所有包含方（Middleware.h、HttpSession.h…）里的 std::numeric_limits<T>::max()
          *       被 windows 的宏炸开——那两个默认参数因此拆成两支构造，而不是写 "= {}"
@@ -543,7 +544,7 @@ namespace AsynGyanis::Net
         Core::EventLoop           *m_loop{nullptr}; ///< 所属事件循环（不拥有）
         HttpOutboundConnectionPool m_pool;          ///< 本客户端的空闲连接池
         /// 本实例自己的 TLS 上下文（客户端角色）：策略、信任库与客户端证书都装在这里。
-        /// 每个实例一份而不是共用进程级那一份：共用时一个实例的策略会把别人的握手档位一起改掉
+        /// 每个实例一份：共用时一个实例的策略会把别人的握手档位一起改掉
         std::unique_ptr<Core::TlsContext> m_clientTls;
         /// 上面那份策略的副本，用指针留着是为了让本头文件继续只前向声明 TlsPolicy（见构造函数的说明）。
         /// 副本存在的理由：h3 的 QUIC 连接要自己建一份 TLS 上下文，它吃的是策略而不是现成的上下文

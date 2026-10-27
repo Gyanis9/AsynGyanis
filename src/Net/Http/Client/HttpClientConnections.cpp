@@ -49,24 +49,6 @@ namespace AsynGyanis::Net
 
     namespace
     {
-        /// 进程级缓存的客户端 SSL_CTX（首次 HTTPS 请求时创建）
-        static SSL_CTX *clientSslCtx()
-        {
-            // 函数内 static 指针 + 堆分配，确保进程退出时不参与全局析构顺序
-            static SSL_CTX *ctx = []() -> SSL_CTX *
-            {
-                auto *c = SSL_CTX_new(TLS_client_method());
-                if (!c)
-                    return nullptr;
-                // 加载系统默认 CA 证书库（Linux /etc/ssl/certs, Windows 系统存储）
-                SSL_CTX_set_default_verify_paths(c);
-                // 要求校验服务端证书（但暂不设回调——基本校验由 OpenSSL 默认完成）
-                SSL_CTX_set_verify(c, SSL_VERIFY_PEER, nullptr);
-                return c;
-            }();
-            return ctx;
-        }
-
         /// 判断主机名是不是 IP 字面量：IP 与 DNS 名的证书校验规则不同，必须分开处理
         bool isIpLiteral(const std::string &host)
         {
@@ -90,17 +72,22 @@ namespace AsynGyanis::Net
         }
 
         /**
-         * @brief 建一个客户端 SSL 会话并接上 TLS 上下文
-         * @param clientTls 调用方提供的上下文；空时用进程级缓存的那一份
+         * @brief 建一个客户端 SSL 会话并接上调用方给的 TLS 上下文
+         * @param clientTls 调用方的 TLS 上下文，不可为空
          * @param failureReason 失败原因输出
          * @return SSL* 新建的会话；失败为空（原因已写进 failureReason）
          */
-        SSL *createClientSsl(const Core::TlsContext *clientTls, std::string &failureReason)
+        SSL *createClientSsl(const Core::TlsContext *const clientTls, std::string &failureReason)
         {
-            auto *ctx = clientTls != nullptr ? clientTls->nativeHandle() : clientSslCtx();
+            if (clientTls == nullptr)
+            {
+                failureReason = "TLS 上下文缺失：出站客户端必须持有一份已启用对端校验的上下文";
+                return nullptr;
+            }
+            auto *const ctx = clientTls->nativeHandle();
             if (!ctx)
             {
-                failureReason = "TLS 上下文创建失败：OpenSSL 没能给出 client method，通常是库未正确初始化";
+                failureReason = "TLS 上下文不可用：上下文里的 SSL_CTX 句柄为空";
                 return nullptr;
             }
             SSL *ssl = SSL_new(ctx);
@@ -272,7 +259,7 @@ namespace AsynGyanis::Net
          * @param socket 已连到目标（或其明文隧道已打通）的套接字（所有权移入返回的 TlsSocket）
          * @param loop 所属事件循环
          * @param u 已拆开的 URL（主机与端口是 SNI 与校验的依据）
-         * @param clientTls 复用的 TLS 客户端上下文，可空
+         * @param clientTls 复用的 TLS 客户端上下文，不可为空；http 目标经 https:// 代理时也要用它建外层 TLS
          * @param startedAt 本次请求的开始时刻
          * @param requestTimeout 整体时限
          * @param cancelToken 调用方的停止令牌
@@ -284,8 +271,7 @@ namespace AsynGyanis::Net
                                                                                     const std::chrono::milliseconds requestTimeout, const std::stop_token cancelToken,
                                                                                     std::string &failureReason)
         {
-            // 带池那一路用本实例自己的上下文（策略、信任库、客户端证书都在那上面）；
-            // 静态那一路没有承载策略的地方，仍用进程级默认上下文
+            // 带池那一路与静态入口交来的都是本实例或本次请求自己的上下文；建会话时不再接受空
             SSL *ssl = createClientSsl(clientTls, failureReason);
             if (ssl == nullptr)
             {
@@ -320,7 +306,7 @@ namespace AsynGyanis::Net
          * @param socket 已连到代理的套接字（所有权移入返回的 TlsSocket）
          * @param loop 所属事件循环
          * @param route 代理路由（主机与端口用于 SNI 与校验）
-         * @param clientTls 复用的 TLS 客户端上下文，可空
+         * @param clientTls 复用的 TLS 客户端上下文，不可为空；http 目标经 https:// 代理时也要用它建外层 TLS
          * @param startedAt 本次请求的开始时刻
          * @param requestTimeout 整体时限
          * @param cancelToken 调用方的停止令牌
@@ -366,7 +352,7 @@ namespace AsynGyanis::Net
          * @param outer 与代理握手完成、CONNECT 已打通的外层传输（所有权移入返回的泵）
          * @param loop 所属事件循环
          * @param u 已拆开的 URL（主机与端口是内层 SNI 与校验的依据）
-         * @param clientTls 复用的 TLS 客户端上下文，可空
+         * @param clientTls 复用的 TLS 客户端上下文，不可为空；http 目标经 https:// 代理时也要用它建外层 TLS
          * @param startedAt 本次请求的开始时刻
          * @param requestTimeout 整体时限
          * @param cancelToken 调用方的停止令牌
@@ -636,7 +622,7 @@ namespace AsynGyanis::Net
          * @param requestTimeout 整体时限
          * @param proxyRoute 非空即经代理：拨的是代理地址，请求走绝对形式（池键仍是目标）；
          *        路由是 `https://` 代理时连上之后先与代理做一次 TLS 握手再说话
-         * @param clientTls 复用的 TLS 客户端上下文（https 代理那一路要用），可空
+         * @param clientTls 复用的 TLS 客户端上下文，不可为空；http 目标经 https:// 代理时也要用它建外层 TLS
          * @return std::unique_ptr<HttpOutboundConnection> 连上了就交出连接，连接失败返回空
          */
         Core::Task<std::unique_ptr<HttpOutboundConnection>> establishPlainConnection(Core::EventLoop &loop, const HttpOutboundEndpointKey &key,
@@ -691,7 +677,7 @@ namespace AsynGyanis::Net
          * @param startedAt 本次请求的开始时刻
          * @param requestTimeout 整体时限
          * @param failureReason 输出：断在哪一段（解析地址 / 连接 / CONNECT 隧道 / TLS 那几步 / 握手）
-         * @param clientTls 复用的 TLS 客户端上下文，可空
+         * @param clientTls 复用的 TLS 客户端上下文，不可为空；http 目标经 https:// 代理时也要用它建外层 TLS
          * @param proxyRoute 非空即经代理：先拨代理、开 CONNECT 隧道，TLS 仍按目标的 SNI 与主机名校验走
          * @return std::unique_ptr<HttpOutboundConnection> 握手成功就交出连接；任一步失败返回空
          */

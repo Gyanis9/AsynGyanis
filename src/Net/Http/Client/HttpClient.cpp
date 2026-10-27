@@ -1355,7 +1355,7 @@ namespace AsynGyanis::Net
          * @param requestTimeout 整体时限（握手、发送、收完响应三段之和）
          * @param pool 空闲连接池；为空即一次一条连接
          * @param failureReason 输出：失败发生在哪一段，供 send() 折成 expected 的失败值
-         * @param clientTls 本客户端的出站 TLS 上下文；为空即静态那一路的进程级默认档
+         * @param clientTls 本客户端的出站 TLS 上下文；明文且不跟随重定向的请求可以为空，建连侧遇到空即失败
          * @param http3 出站 h3 的本端设置；为空、开关关着、明文 URL 或流式上传都不走 h3
          * @param decision 本次请求的代理决定（路由与两个派生标志）：由 performRequestFollowingRedirects 每跳解析一次后传入
          * @return std::unique_ptr<HttpClientResponse> 响应；失败（含超时）返回空
@@ -1849,12 +1849,28 @@ namespace AsynGyanis::Net
         {
             co_return std::unexpected(std::move(failureReason));
         }
-        // 静态那一路不带池、也没有承载 TLS 策略与 h3 开关的地方，因此永不走 h3（两个空指针即此意）；
+        // 静态那一路不带池、也没有承载 h3 开关的地方，因此永不走 h3（空指针即此意）；
         // 代理策略同样没有实例承载，每次调用按默认策略现读一次环境（对齐 curl 每进程语义）。
         // 静态入口也不带 Cookie 罐：没有可承载罐子的实例状态
         const HttpProxyPolicy               proxyPolicy = applyProxyEnvironment(HttpProxyPolicy{});
+        // 静态入口没有实例承载 TLS 策略：这一趟自己建一份默认加固档的上下文。信任库按此刻
+        // 系统配置现读，不沿用进程里更早那次请求冻结的结果；上下文随本协程帧活到请求收口。
+        // 只在可能出现 TLS 时建：https 目标、跟随重定向（可能升到 https），或配了代理（http
+        // 目标也可能经 https:// 代理，外层要 TLS）。
+        std::unique_ptr<Core::TlsContext> clientTls;
+        if (parsed.scheme == "https" || request.followRedirects || !proxyPolicy.httpProxy.empty() || !proxyPolicy.httpsProxy.empty())
+        {
+            try
+            {
+                clientTls = std::make_unique<Core::TlsContext>(Core::TlsPolicy{}, Core::TlsContext::Role::Client);
+                clientTls->enableClientPeerVerification();
+            } catch (const Base::Exception &failure)
+            {
+                co_return std::unexpected("TLS 上下文初始化失败：" + std::string(failure.what()));
+            }
+        }
         std::unique_ptr<HttpClientResponse> response =
-                co_await performRequestFollowingRedirects(loop, request, parsed, *effectiveTimeout, nullptr, nullptr, failureReason, nullptr, nullptr, &proxyPolicy);
+                co_await performRequestFollowingRedirects(loop, request, parsed, *effectiveTimeout, nullptr, nullptr, failureReason, clientTls.get(), nullptr, &proxyPolicy);
         if (!response)
         {
             // 每条失败路径都会先写下原因；这里兜住的是「哪天新增了忘了写的出口」，而不是让调用方拿到空原因
