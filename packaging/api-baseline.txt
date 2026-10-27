@@ -4084,7 +4084,7 @@ src/Net/Http/Message/HttpHeaderRules.h	[[nodiscard]] inline std::string redactSe
 src/Net/Http/Message/HttpHeaderRules.h	[[nodiscard]] inline std::string redactUrlForDiagnostics(const std::string_view url)
 src/Net/Http/Message/HttpHeaderRules.h	inline constexpr std::array<bool, 256> kHttpFieldValueCharacterSet = []
 src/Net/Http/Message/HttpHeaderRules.h	inline constexpr std::array<bool, 256> kHttpTokenCharacterSet = []
-src/Net/Http/Message/HttpHeaderRules.h	inline constexpr std::array<std::string_view, 14> kSensitiveQueryParameterNames =
+src/Net/Http/Message/HttpHeaderRules.h	inline constexpr std::array<std::string_view, 20> kSensitiveQueryParameterNames =
 src/Net/Http/Message/HttpHeaderRules.h	namespace AsynGyanis::Net
 src/Net/Http/Message/HttpHeaderRules.h	static_assert(!kHttpFieldValueCharacterSet[0], "NUL 不属于字段值")
 src/Net/Http/Message/HttpHeaderRules.h	static_assert(!kHttpFieldValueCharacterSet[0x7F], "DEL 不属于字段值")
