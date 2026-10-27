@@ -957,6 +957,28 @@ namespace AsynGyanis::Net
             co_return;
         }
 
+        /**
+         * @brief 先收一条自带 END_STREAM 的响应，再在（预期已判死的）连接上提第二条请求取失败原因
+         * @details 第一条响应收齐时本端就已经把它交回调用方，连接级的判死原因写不进那份响应；
+         *          第二条请求被 isHealthy() 挡在门口，交回来的正是连接最后那句失败原因
+         * @param loop 本端一侧的循环
+         * @param clientSide 本端那一头的通路
+         * @param outcome 输出：第一条响应的状态码与正文、第二条请求带回的失败原因、连接健康位
+         */
+        Core::Task<void> runClientThenProbeTheConnectionError(Core::EventLoop &loop, TcpStream clientSide, HeaderBlockRunOutcome &outcome)
+        {
+            auto connection   = std::make_unique<Http2ClientConnection>(loop, HttpOutboundConnection::forPlain(HttpOutboundEndpointKey{"peer", 0U, false}, std::move(clientSide)));
+            outcome.isStarted = co_await connection->start(kClientWaitTimeout);
+            const Http2ClientResponse response = co_await connection->request("http", "peer", "GET", "/tick", {}, {}, kClientWaitTimeout);
+            outcome.statusCode                 = response.statusCode;
+            outcome.body                       = response.body;
+            // 判死已经发生：这一条被 isHealthy() 挡住，交回的就是连接最后那句原因
+            const Http2ClientResponse probe = co_await connection->request("http", "peer", "GET", "/tick", {}, {}, kClientWaitTimeout);
+            outcome.errorMessage            = probe.errorMessage;
+            outcome.isHealthyAtEnd          = connection->isHealthy();
+            co_return;
+        }
+
         /// 一趟「脚本化响应」的结论：本端看到的结果与对端收到的回帧
         struct ScriptedResponseRun
         {
@@ -2087,6 +2109,11 @@ namespace AsynGyanis::Net
             EXPECT_TRUE(run.outcome.isStarted) << method << " " << statusCode << "：前奏没走完";
             EXPECT_NE(run.outcome.errorMessage.find("DATA"), std::string::npos) << method << " " << statusCode << "：" << run.outcome.errorMessage;
             expectResetForStreamOne(run.received, Http2ErrorCode::ProtocolError);
+            EXPECT_TRUE(run.outcome.body.empty()) << method << " " << statusCode << "：被拒的字节混进了正文";
+            // 这条流已被本端 RST：再替它发窗口更新是 §5.1 对 closed 流的非法动作
+            EXPECT_FALSE(std::ranges::any_of(run.received.frames,
+                                             [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::WindowUpdate && frame.header.streamId == 1U; }))
+                    << method << " " << statusCode << "：拒绝了 DATA 却又替这条流还了窗口";
             EXPECT_TRUE(run.outcome.isHealthyAtEnd) << method << " " << statusCode << "：一条流的畸形响应不该把整条连接判死";
         }
     }
@@ -2105,7 +2132,52 @@ namespace AsynGyanis::Net
         EXPECT_TRUE(run.outcome.isStarted) << "前奏没走完，请求根本没上路";
         EXPECT_NE(run.outcome.errorMessage.find("DATA"), std::string::npos) << run.outcome.errorMessage;
         expectResetForStreamOne(run.received, Http2ErrorCode::ProtocolError);
+        EXPECT_TRUE(run.outcome.body.empty()) << "最终状态码之前到达的被拒字节混进了正文";
+        EXPECT_FALSE(
+                std::ranges::any_of(run.received.frames, [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::WindowUpdate && frame.header.streamId == 1U; }))
+                << "拒绝了 DATA 却又替这条流还了窗口";
         EXPECT_TRUE(run.outcome.isHealthyAtEnd) << "一条流的畸形响应不该把整条连接判死";
+    }
+
+    /**
+     * @brief 钉住：无正文响应已经带 END_STREAM 收尾之后再来 DATA，走关闭流的规则而不是畸形响应
+     * @details 204 的头段自己带着 END_STREAM：本端收到 HEADERS 那一刻这条流就已收齐，随后的 DATA
+     *          命中的是「响应已完」那一支——按 RFC 9113 §5.1「closed」段判连接错误 STREAM_CLOSED，
+     *          而不是按畸形响应的流错误 RST PROTOCOL_ERROR。两种处置一重一轻，文档里那句话必须
+     *          按收尾前后分开写，否则读者会以为这一形状只是条流错误。
+     */
+    TEST(Http2ClientConnection, TreatsDataAfterAnEndedNoContentResponseAsClosedStream)
+    {
+        HpackEncoder      peerEncoder;
+        const std::string headBlock = peerEncoder.encode({HpackHeaderField{":status", "204"}});
+        const std::string script    = makeFrame(Http2FrameType::Headers, static_cast<std::uint8_t>(kHttp2FlagEndHeaders | kHttp2FlagEndStream), 1U, headBlock) +
+                                      makeFrame(Http2FrameType::Data, 0U, 1U, "sneaky");
+
+        Core::EventLoop loop;
+        int             clientDescriptor = -1;
+        int             peerDescriptor   = -1;
+        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor));
+
+        PeerFrames            received;
+        HeaderBlockRunOutcome outcome;
+        auto                  peerWork   = runAnsweringPeer(loop, TcpStream(Core::AsyncSocket(loop, peerDescriptor)), received, script);
+        auto                  clientWork = runClientThenProbeTheConnectionError(loop, TcpStream(Core::AsyncSocket(loop, clientDescriptor)), outcome);
+        static_cast<void>(peerWork.handle().resume());
+        static_cast<void>(clientWork.handle().resume());
+        loop.run();
+
+        EXPECT_TRUE(outcome.isStarted) << "前奏没走完，请求根本没上路";
+        EXPECT_EQ(outcome.statusCode, 204) << "END_STREAM 落在头段上的 204 本身就是一份完整响应";
+        EXPECT_TRUE(outcome.body.empty()) << "关闭流上的字节混进了正文";
+        EXPECT_NE(outcome.errorMessage.find("STREAM_CLOSED"), std::string::npos) << outcome.errorMessage;
+        const Http2Frame *goAway = findFrame(received.frames, Http2FrameType::GoAway, false);
+        ASSERT_NE(goAway, nullptr) << "关闭流上的 DATA 按 §5.1 是连接错误，本端要交代一条 GOAWAY";
+        Http2GoAwayPayload goAwayPayload;
+        std::string        errorText;
+        ASSERT_TRUE(parseHttp2GoAwayPayload(*goAway, goAwayPayload, &errorText)) << errorText;
+        EXPECT_EQ(static_cast<std::uint16_t>(goAwayPayload.errorCode), static_cast<std::uint16_t>(Http2ErrorCode::StreamClosed))
+                << "收尾之后来的 DATA 要报 STREAM_CLOSED，报成 PROTOCOL_ERROR 就把两种处置混成了一条";
+        EXPECT_FALSE(outcome.isHealthyAtEnd) << "连接错误之后这条连接不该再算健康";
     }
 
     /**

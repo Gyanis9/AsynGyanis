@@ -526,6 +526,17 @@ namespace AsynGyanis::Net
         void rejectStreamAsMalformedResponse(PendingStream &stream, std::string reason);
 
         /**
+         * @brief 判一段 DATA 是不是落在「不可能有正文」的响应上：是则该流按畸形响应结掉
+         * @param stream 收到这段 DATA 的流
+         * @param flowControlByteCount 这段 DATA 帧头声明的负载长度（整段负载计入流控，见 §6.9.1）
+         * @return true 这段 DATA 已被拒绝处置，调用方不该再把它当成正文
+         * @return false 最终状态码已到且响应允许带正文，调用方照常处理
+         * @details §6.4.1 规定 HEAD、1xx、204、304 不带内容；§8.1.1 要求把额外帧当畸形响应，只结这条流。
+         *          判据一成立就记下「已收到正文字节」，这条账只在这里记一次。
+         */
+        bool rejectDataOnResponseWithoutContent(PendingStream &stream, std::uint32_t flowControlByteCount);
+
+        /**
          * @brief 一段头块解完之后按 §6.2/§8.1 判它的身份与合法性，并推进「收齐」那一位
          * @param stream 这条流
          * @param hadFinalStatusBefore 解这段之前是否已收到过最终（非 1xx）状态码：§6.2 的第二条畸形判据按它判

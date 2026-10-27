@@ -1855,8 +1855,9 @@ namespace AsynGyanis::Net
         const HttpProxyPolicy proxyPolicy = applyProxyEnvironment(HttpProxyPolicy{});
         // 静态入口没有实例承载 TLS 策略：这一趟自己建一份默认加固档的上下文。信任库按此刻
         // 系统配置现读，不沿用进程里更早那次请求冻结的结果；上下文随本协程帧活到请求收口。
-        // 只在可能出现 TLS 时建：https 目标、跟随重定向（可能升到 https），或配了代理（http
-        // 目标也可能经 https:// 代理，外层要 TLS）。
+        // 只在可能出现 TLS 时才建上下文：https 目标、跟随重定向（下一跳可能升到 https）、或配了代理。
+        // 唯一不建的是「明文直连且不跟随重定向」——两端都不碰 TLS；但有代理就必须建，即便目标是
+        // http，经 https:// 代理时外层那段连接本身也要 TLS
         std::unique_ptr<Core::TlsContext> clientTls;
         if (parsed.scheme == "https" || request.followRedirects || !proxyPolicy.httpProxy.empty() || !proxyPolicy.httpsProxy.empty())
         {

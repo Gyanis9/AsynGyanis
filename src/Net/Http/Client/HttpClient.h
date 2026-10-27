@@ -314,8 +314,8 @@ namespace AsynGyanis::Net
          * @param poolConfig 池的规模参数：空闲多久收口、每个目标最多留几条、一条响应正文的字节上限
          * @note 这一支用默认档的出站 TLS：等价于把默认构造的 Core::TlsPolicy 交给下面那一支，
          *       即「按系统信任库校验对端证书与主机名、OpenSSL 默认套件与曲线」
-         * @note 静态的 get()/post()/send() 没有承载策略的实例：每次请求按默认 TlsPolicy 新建一份
-         *       Client 角色上下文并开启对端校验，信任库按当时系统配置现读，不在进程内复用
+         * @note 静态的 get()/post()/send() 没有承载策略的实例：每次可能需要 TLS 的请求按默认 TlsPolicy
+         *       新建一份 Client 角色上下文并开启对端校验，信任库按当时系统配置现读，不在进程内复用
          * @note 本头文件刻意只前向声明 TlsPolicy/TlsContext：把 OpenSSL 的伞文件拉进来会让
          *       所有包含方（Middleware.h、HttpSession.h…）里的 std::numeric_limits<T>::max()
          *       被 windows 的宏炸开——那两个默认参数因此拆成两支构造，而不是写 "= {}"

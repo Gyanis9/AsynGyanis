@@ -2,7 +2,7 @@
 # 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。
 # 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。
 # version=1.0.0
-# headers=311 entries=9224
+# headers=311 entries=9228
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64Decode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64UrlDecode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::string base64Encode(std::string_view bytes)
@@ -5310,6 +5310,7 @@ src/Net/Http2/Http2ClientConnection.h	bool m_isOwnSettingsAcknowledged
 src/Net/Http2/Http2ClientConnection.h	bool m_isPeerGoAway
 src/Net/Http2/Http2ClientConnection.h	bool m_isPeerSettingsReceived
 src/Net/Http2/Http2ClientConnection.h	bool m_isPumpLeaseTaken
+src/Net/Http2/Http2ClientConnection.h	bool rejectDataOnResponseWithoutContent(PendingStream &stream, std::uint32_t flowControlByteCount)
 src/Net/Http2/Http2ClientConnection.h	class ASYN_NET_API Http2ClientConnection
 src/Net/Http2/Http2ClientConnection.h	class PumpLease
 src/Net/Http2/Http2ClientConnection.h	class StreamAwaiter
@@ -5861,6 +5862,7 @@ src/Net/Http3/Http3Connection.h	Http3ErrorCode m_connectionErrorCode
 src/Net/Http3/Http3Connection.h	LocalSettings m_localSettings
 src/Net/Http3/Http3Connection.h	OutboundStream &outboundFor(std::int64_t streamId)
 src/Net/Http3/Http3Connection.h	QpackStatus handleControlFrame(const Http3Frame &frame)
+src/Net/Http3/Http3Connection.h	QpackStatus handleInboundHeadersFrame(std::int64_t streamId, StreamState &state, const Http3HeadersFrame &headersFrame)
 src/Net/Http3/Http3Connection.h	QpackStatus handleRequestFrame(std::int64_t streamId, StreamState &state, const Http3Frame &frame)
 src/Net/Http3/Http3Connection.h	StreamCrediter m_streamCrediter
 src/Net/Http3/Http3Connection.h	StreamOpener m_streamOpener
@@ -5884,6 +5886,7 @@ src/Net/Http3/Http3Connection.h	[[nodiscard]] bool isLocalStreamFinished(std::in
 src/Net/Http3/Http3Connection.h	[[nodiscard]] bool isLocallyInitiatedStream(std::int64_t streamId) const noexcept
 src/Net/Http3/Http3Connection.h	[[nodiscard]] bool isPeerGoAwayReceived() const noexcept
 src/Net/Http3/Http3Connection.h	[[nodiscard]] bool isUsable() const noexcept
+src/Net/Http3/Http3Connection.h	[[nodiscard]] bool rejectNewStreamAfterDrain(std::int64_t streamId, std::span<const std::uint8_t> data)
 src/Net/Http3/Http3Connection.h	[[nodiscard]] const std::string &connectionErrorReason() const noexcept
 src/Net/Http3/Http3Connection.h	[[nodiscard]] static bool isUnidirectionalStream(std::int64_t streamId) noexcept
 src/Net/Http3/Http3Connection.h	[[nodiscard]] std::size_t peerTableCapacityByteCount() const noexcept
@@ -5901,6 +5904,7 @@ src/Net/Http3/Http3Connection.h	bool isLocalFinished
 src/Net/Http3/Http3Connection.h	bool isPeerFinished
 src/Net/Http3/Http3Connection.h	bool isTrailersSeen
 src/Net/Http3/Http3Connection.h	bool m_isBroken
+src/Net/Http3/Http3Connection.h	bool m_isDispatchingCallbacks
 src/Net/Http3/Http3Connection.h	bool m_isDraining
 src/Net/Http3/Http3Connection.h	bool m_isLocalServer
 src/Net/Http3/Http3Connection.h	bool m_isPeerGoAwayReceived

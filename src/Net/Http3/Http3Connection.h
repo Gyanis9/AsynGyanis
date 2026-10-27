@@ -221,7 +221,9 @@ namespace AsynGyanis::Net
          *          幂等：重复调用不再发第二条取消指令，也不改变已经放弃的状态。
          * @note 流状态保留为轻量墓碑并只置放弃标记：本地 STOP_SENDING 之后到达的数据仍会交付到连接层，
          *       摘掉状态会让随后的 HEADERS 按新流重建，处理器与副作用会再跑一遍。读取器、请求判定器与
-         *       响应判定器在放弃时就释放；墓碑超过 4096 条时按 H3_EXCESSIVE_LOAD 收口整条连接
+         *       响应判定器的释放可以推迟：在回调派发期间放弃的流留着它们，由 pruneAbandonedStream 在
+         *       当前安全点回收，回调因此可以在任意一帧处理到一半时安全地放弃自己这条流；
+         *       墓碑超过 4096 条时按 H3_EXCESSIVE_LOAD 收口整条连接
          */
         void abandonInboundStream(std::int64_t streamId);
 
@@ -400,6 +402,9 @@ namespace AsynGyanis::Net
         /// 解出一个完整帧之后按流类型与交错规则处置；失败时已被处置，调用方只需停手
         QpackStatus handleRequestFrame(std::int64_t streamId, StreamState &state, const Http3Frame &frame);
 
+        /// 处置请求流上的一个 HEADERS 帧：判身份、报头段开始、解码，必要时当场交付
+        QpackStatus handleInboundHeadersFrame(std::int64_t streamId, StreamState &state, const Http3HeadersFrame &headersFrame);
+
         /// 处置对端控制流上的一个帧
         QpackStatus handleControlFrame(const Http3Frame &frame);
 
@@ -487,6 +492,15 @@ namespace AsynGyanis::Net
         /// 排空通告之后才见到的新请求流：不处理也不回应，只把这条流标记为放弃并归还额度
         void rejectStreamAfterDrain(std::int64_t streamId, std::span<const std::uint8_t> data);
 
+        /**
+         * @brief 本批字节若来自排空通告之后的新流，就地拒绝或只还额度
+         * @param streamId 对端请求流号
+         * @param data 本批字节（只用它量额度）
+         * @return true 表示本批已收口，调用方应直接返回
+         * @return false 表示这条流该照常处理
+         */
+        [[nodiscard]] bool rejectNewStreamAfterDrain(std::int64_t streamId, std::span<const std::uint8_t> data);
+
         /// 这条流是不是本端发起的（低位随角色翻转，RFC 9000 §2.1）：服务端认低位 1，客户端认低位 0
         [[nodiscard]] bool isLocallyInitiatedStream(std::int64_t streamId) const noexcept;
 
@@ -550,9 +564,11 @@ namespace AsynGyanis::Net
         /// 排空期已拒绝过的最大请求流号；用于避免同一流被重复建状态。-1 表示还没拒绝过任何流
         std::int64_t m_lastRejectedDrainedStreamId{-1};
         /// 已受理的最大对端请求流号；-1 表示还没受理过任何请求流，决定 GOAWAY 该报哪个标识
-        std::int64_t   m_lastProcessedRequestStreamId{-1};
-        bool           m_isUsable{false};                              ///< 三条本端单向流是否都开出来了
-        bool           m_isBroken{false};                              ///< 是否已作废：作废后除取走待发字节与销毁外没有合法动作
+        std::int64_t m_lastProcessedRequestStreamId{-1};
+        bool         m_isUsable{false}; ///< 三条本端单向流是否都开出来了
+        bool         m_isBroken{false}; ///< 是否已作废：作废后除取走待发字节与销毁外没有合法动作
+        /// 是否正在派发上层回调：置位期间放弃的流入站读取器与判定器要留到安全点再释放
+        bool           m_isDispatchingCallbacks{false};
         Http3ErrorCode m_connectionErrorCode{Http3ErrorCode::NoError}; ///< 作废原因对应的线上错误码
         std::string    m_connectionErrorReason;                        ///< 作废原因的中文文本，供日志与关闭帧取用
     };

@@ -1285,7 +1285,7 @@ namespace AsynGyanis::Net
                 }
                 if (request.scheme.empty())
                 {
-                    writeError(errorText, ":scheme 的值为空：RFC 9113 §8.3.1 要求 http/https URI 的 :scheme 非空");
+                    writeError(errorText, ":scheme 的值为空：RFC 8441 §4 要求扩展 CONNECT 带 :scheme，而 RFC 3986 §3.1 的 scheme 产生式不允许空串");
                     return false;
                 }
                 if (!acceptRequestTargetPath(request.method, request.path, errorText))

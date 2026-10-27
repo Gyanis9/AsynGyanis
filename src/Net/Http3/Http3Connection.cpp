@@ -34,8 +34,33 @@ namespace AsynGyanis::Net
         /// 一帧比对方肯给的流窗口还大就永远凑不齐（本端自己给每条流宣告的是 256 KiB，各家同量级）
         constexpr std::size_t kMaximumDataPayloadByteCount = 16U * 1024U;
 
-        /// 本地已放弃的入站流墓碑上限：超过它说明对端在反复制造被本端收口的流
+        /// 本地已放弃的入站流墓碑上限：超过它说明本端自己在一段很短的时间里收口了大量流
         constexpr std::size_t kMaximumRetainedAbandonedStreamCount = 4096;
+
+        /**
+         * @brief 回调派发期间置位，析构时复位
+         * @details 上层回调可以反过来调用 abandonInboundStream。此刻帧循环手里还握着帧载荷视图
+         *          （指向该流读取器的缓冲）与 StreamState 引用，当场释放读取器就是悬空引用。
+         *          置位期间 abandonInboundStream 只标记放弃，读取器与判定器交给 pruneAbandonedStream
+         *          在安全点回收
+         */
+        class CallbackDispatchGuard final
+        {
+        public:
+            explicit CallbackDispatchGuard(bool &flag) noexcept : m_flag(flag)
+            {
+                m_flag = true;
+            }
+            ~CallbackDispatchGuard()
+            {
+                m_flag = false;
+            }
+            CallbackDispatchGuard(const CallbackDispatchGuard &)            = delete;
+            CallbackDispatchGuard &operator=(const CallbackDispatchGuard &) = delete;
+
+        private:
+            bool &m_flag;
+        };
 
         /// 帧层的错误类别映射成线上码：布局不合是帧错误，撑破缓冲是过量负载（RFC 9114 §8.1）
         [[nodiscard]] Http3ErrorCode toHttp3ErrorCode(const Http3FrameErrorKind errorKind) noexcept
@@ -489,24 +514,12 @@ namespace AsynGyanis::Net
 
     void Http3Connection::consumeRequestStream(const std::int64_t streamId, const std::span<const std::uint8_t> data, const bool isEndStream)
     {
+        // 本函数整段都在派发回调：期间上层可能放弃这条流，读取器与判定器要留到安全点再释放
+        const CallbackDispatchGuard dispatchGuard(m_isDispatchingCallbacks);
         // 这条流是不是刚见到：决定要不要按排空通告拒绝，也决定 GOAWAY 该报哪个标识
         const bool isNewRequestStream = !m_streams.contains(streamId);
-        // 排空通告之后才到的新流一律不处理（RFC 9114 §5.2：等于或高于通告标识的请求被拒绝），
-        // 对端会把这条请求换一条连接重发；这里不回应，但要照还额度并放弃这条流
-        if (isNewRequestStream && m_isDraining && streamId >= m_rejectedFromStreamId)
+        if (isNewRequestStream && rejectNewStreamAfterDrain(streamId, data))
         {
-            // 拒绝时流的记录会被回收，同一条流的后续字节仍满足 isNewRequestStream：已拒绝过的
-            // 流号只还额度，不再重建状态，也不再补一次取消
-            if (streamId <= m_lastRejectedDrainedStreamId)
-            {
-                if (m_streamCrediter && !data.empty())
-                {
-                    m_streamCrediter(streamId, data.size());
-                }
-                return;
-            }
-            m_lastRejectedDrainedStreamId = streamId;
-            rejectStreamAfterDrain(streamId, data);
             return;
         }
 
@@ -559,10 +572,19 @@ namespace AsynGyanis::Net
             }
             if (const auto handled = handleRequestFrame(streamId, state, frame); !handled)
             {
-                if (!state.isAbandoned && !m_isBroken)
+                if (m_isBroken)
+                {
+                    return;
+                }
+                if (!state.isAbandoned)
                 {
                     breakConnection(toHttp3ErrorCode(handled.error().kind), handled.error().message);
+                    return;
                 }
+                // 回调在这帧处理到一半时放弃了这条流：读取器此刻还在（见 abandonInboundStream 的延迟释放），
+                // 先把本趟已消费的非载荷字节还掉，再在没有引用挂着的地方回收状态
+                creditConsumedBytes(streamId, state, dataPayloadByteCount);
+                pruneAbandonedStream(streamId);
                 return;
             }
         }
@@ -595,53 +617,9 @@ namespace AsynGyanis::Net
             return {};
         }
 
-        if (std::holds_alternative<Http3HeadersFrame>(frame))
+        if (const auto *headersFrame = std::get_if<Http3HeadersFrame>(&frame); headersFrame != nullptr)
         {
-            const auto &headersFrame = std::get<Http3HeadersFrame>(frame);
-            // 头段之后再来一个头段就是尾段（RFC 9114 §4.1）；正文开始之前只允许一个头段
-            const bool isTrailers = state.isHeaderSectionSeen;
-            if (isTrailers && state.isTrailersSeen)
-            {
-                failStream(streamId, Http3ErrorCode::MessageError, "请求里出现了第三个头段：只允许头段加一个尾段");
-                return {};
-            }
-            if (isTrailers)
-            {
-                state.isTrailersSeen = true;
-            }
-            // HEADERS 帧收齐、即将交给 QPACK：头段预算从这里起算，并按段报身份
-            if (m_callbacks.onHeaderSectionStarted)
-            {
-                m_callbacks.onHeaderSectionStarted(streamId, isTrailers);
-            }
-
-            std::vector<QpackHeaderField> &fields             = m_inboundFieldLines;
-            std::string                   &decoderStreamBytes = m_decoderStreamScratch;
-            const auto decoded = m_qpackDecoder->decodeFieldSection(static_cast<std::uint64_t>(streamId), headersFrame.encodedFieldSection, fields, decoderStreamBytes);
-            queueQpackInstructions({}, decoderStreamBytes);
-            if (!decoded)
-            {
-                // QPACK_DECOMPRESSION_FAILED 是连接错误（RFC 9114 §8.1）：动态表已经错位，这条连接上
-                // 后续头块再没有可依据的压缩上下文，降格成流级处置只会让错位状态继续服务
-                breakConnection(toHttp3ErrorCode(decoded.error().kind), decoded.error().message);
-                return {};
-            }
-            if (!state.isHeaderSectionSeen)
-            {
-                // 「这条流已经有头段了」那一位只由最终响应的头段占：过渡响应是一份独立的消息
-                // （RFC 9114 §4.1、§5.1），占不掉它，否则随后那条真响应会被当成尾段判成非法序列。
-                // 还压在解码器里等指令的那一段判不出内容，照旧先占位——那种情况下随后的最终段会在续解点
-                // 按自己的内容认出「我是头段」，不会被真的降成尾段
-                state.isHeaderSectionSeen = *decoded == QpackFieldSectionDecodeStatus::Blocked || !isInboundInformationalSection(fields, isTrailers);
-            }
-            state.isFieldSectionBlocked = *decoded == QpackFieldSectionDecodeStatus::Blocked;
-            if (*decoded == QpackFieldSectionDecodeStatus::Blocked)
-            {
-                // 声明的动态表内容还没到：整段由解码器代管，等编码器流补齐后再交（RFC 9204 §2.2.1）
-                return {};
-            }
-            static_cast<void>(deliverFieldSection(streamId, state, fields, isTrailers));
-            return {};
+            return handleInboundHeadersFrame(streamId, state, *headersFrame);
         }
 
         if (const auto *bodyFrame = std::get_if<Http3DataFrame>(&frame); bodyFrame != nullptr)
@@ -682,6 +660,59 @@ namespace AsynGyanis::Net
         // 发给客户端的（§7.2.5），客户端发来在本端非法（§4.6：client cannot push）；
         // H3_FRAME_UNEXPECTED 按 §8.1 是连接错误，不能只结这条流
         breakConnection(Http3ErrorCode::FrameUnexpected, std::string("帧类型 ") + std::string(http3FrameTypeName(http3FrameTypeValue(frame))) + " 不得出现在请求流上");
+        return {};
+    }
+
+    QpackStatus Http3Connection::handleInboundHeadersFrame(const std::int64_t streamId, StreamState &state, const Http3HeadersFrame &headersFrame)
+    {
+        // 头段之后再来一个头段就是尾段（RFC 9114 §4.1）；正文开始之前只允许一个头段
+        const bool isTrailers = state.isHeaderSectionSeen;
+        if (isTrailers && state.isTrailersSeen)
+        {
+            failStream(streamId, Http3ErrorCode::MessageError, "请求里出现了第三个头段：只允许头段加一个尾段");
+            return {};
+        }
+        if (isTrailers)
+        {
+            state.isTrailersSeen = true;
+        }
+        // HEADERS 帧收齐、即将交给 QPACK：头段预算从这里起算，并按段报身份
+        if (m_callbacks.onHeaderSectionStarted)
+        {
+            m_callbacks.onHeaderSectionStarted(streamId, isTrailers);
+        }
+        if (state.isAbandoned)
+        {
+            // 回调放弃了这条流：编码后的头段是读取器缓冲上的视图，流都不再要了，也不必再解
+            return {};
+        }
+
+        std::vector<QpackHeaderField> &fields             = m_inboundFieldLines;
+        std::string                   &decoderStreamBytes = m_decoderStreamScratch;
+        const auto decoded = m_qpackDecoder->decodeFieldSection(static_cast<std::uint64_t>(streamId), headersFrame.encodedFieldSection, fields, decoderStreamBytes);
+        queueQpackInstructions({}, decoderStreamBytes);
+        if (!decoded)
+        {
+            // QPACK_DECOMPRESSION_FAILED 是连接错误（RFC 9114 §8.1）：动态表已经错位，这条连接上
+            // 后续头块再没有可依据的压缩上下文，降格成流级处置只会让错位状态继续服务
+            breakConnection(toHttp3ErrorCode(decoded.error().kind), decoded.error().message);
+            return {};
+        }
+        if (!state.isHeaderSectionSeen)
+        {
+            // 「这条流已经有头段了」那一位只由最终响应的头段占：过渡响应是一份独立的消息
+            // （RFC 9114 §4.1、§5.1），占不掉它，否则随后那条真响应会被当成尾段判成非法序列。
+            // 还压在解码器里等指令的那一段判不出内容，照旧先占位——那种情况下随后的最终段会在续解点
+            // 按自己的内容认出「我是头段」，不会被真的降成尾段
+            state.isHeaderSectionSeen = *decoded == QpackFieldSectionDecodeStatus::Blocked || !isInboundInformationalSection(fields, isTrailers);
+        }
+        state.isFieldSectionBlocked = *decoded == QpackFieldSectionDecodeStatus::Blocked;
+        if (*decoded == QpackFieldSectionDecodeStatus::Blocked)
+        {
+            // 声明的动态表内容还没到：整段由解码器代管，等编码器流补齐后再交（RFC 9204 §2.2.1）
+            return {};
+        }
+        static_cast<void>(deliverFieldSection(streamId, state, fields, isTrailers));
         return {};
     }
 
@@ -826,6 +857,12 @@ namespace AsynGyanis::Net
             for (const auto &field: fields)
             {
                 m_callbacks.onHeaderField(streamId, field.name, field.value, isTrailers);
+                if (state.isAbandoned)
+                {
+                    // 回调放弃了这条流：后面的字段与「头段收齐」都不再交，Section Ack 也不必发
+                    // （abandonInboundStream 已在解码器侧取消了这条流的账）
+                    return true;
+                }
             }
         }
 
@@ -843,6 +880,8 @@ namespace AsynGyanis::Net
 
     void Http3Connection::deliverResumedFieldSection(const std::int64_t streamId)
     {
+        // 本函数整段都在派发回调：期间上层可能放弃这条流，读取器与判定器要留到安全点再释放
+        const CallbackDispatchGuard dispatchGuard(m_isDispatchingCallbacks);
         if (m_isBroken)
         {
             // 同一批被唤醒的流里，前一条已经把连接判死（动态表错位）：余下的不再续解，也不补收尾
@@ -879,6 +918,14 @@ namespace AsynGyanis::Net
             // 身份按这一段自己的内容判，不按「此刻是否已收过正文」判：挂起期间正文帧照常到达会把后者翻上去，
             // 而合法头段必带伪头、合法尾段必不带（RFC 9114 §4.1、§4.3），带不带伪头是唯一不会被别段改写的记号
             static_cast<void>(deliverFieldSection(streamId, state, fields, !fieldSectionCarriesPseudoHeader(fields)));
+        }
+
+        if (state.isAbandoned)
+        {
+            // 回调在续解期间放弃了这条流：读取器与判定器留到了这里（见 abandonInboundStream），
+            // 不再碰 state，就地回收
+            pruneAbandonedStream(streamId);
+            return;
         }
 
         // 判定失败那一路由 rejectRequestHead 负责取消这条流在解码侧的账（连挂起的段一起摘），
@@ -1145,21 +1192,26 @@ namespace AsynGyanis::Net
         // 解码侧：取消这条流的挂起段与待确认记录，并让对端释放相应动态表引用（RFC 9204 §4.4.2）
         abandonInboundFieldSections(streamId);
         // 状态保留并只置放弃标记：本地 STOP_SENDING 之后对端仍可能把已排队的字节送到这里，
-        // 摘掉状态会让随后的 HEADERS 按新流重建。墓碑很轻；读取器与两份判定器在这里释放，
+        // 摘掉状态会让随后的 HEADERS 按新流重建。墓碑很轻；读取器与两份判定器在安全点释放，
         // 否则每一条被放弃的流都会把 maximumFrameByteCount 量级的缓冲留到连接结束
         const auto entry = m_streams.find(streamId);
         if (entry != m_streams.end())
         {
             entry->second.isFieldSectionBlocked = false;
             entry->second.isAbandoned           = true;
-            entry->second.reader.reset();
-            entry->second.validator.reset();
-            entry->second.responseValidator.reset();
+            if (!m_isDispatchingCallbacks)
+            {
+                // 不在回调里：此刻没人握着读取器缓冲上的视图，可以当场释放
+                entry->second.reader.reset();
+                entry->second.validator.reset();
+                entry->second.responseValidator.reset();
+            }
+            // 回调里放弃的流不在这里释放：上层可能正握着该读取器缓冲上的帧载荷视图与 StreamState
+            // 引用，等 pruneAbandonedStream 在当前安全点回收
             const std::size_t abandonedCount = static_cast<std::size_t>(std::ranges::count_if(m_streams, [](const auto &item) { return item.second.isAbandoned; }));
             if (abandonedCount > kMaximumRetainedAbandonedStreamCount)
             {
-                breakConnection(Http3ErrorCode::ExcessiveLoad,
-                                std::format("本地已放弃的入站流超过 {} 条：对端仍在这些流上发字节，本端不再为它们保留墓碑", kMaximumRetainedAbandonedStreamCount));
+                breakConnection(Http3ErrorCode::ExcessiveLoad, std::format("本地已放弃的入站流超过 {} 条：本端不再为它们保留墓碑", kMaximumRetainedAbandonedStreamCount));
             }
         }
     }
@@ -1263,6 +1315,29 @@ namespace AsynGyanis::Net
     bool Http3Connection::isPeerGoAwayReceived() const noexcept
     {
         return m_isPeerGoAwayReceived;
+    }
+
+    bool Http3Connection::rejectNewStreamAfterDrain(const std::int64_t streamId, const std::span<const std::uint8_t> data)
+    {
+        // 排空通告之后才到的新流一律不处理（RFC 9114 §5.2：等于或高于通告标识的请求被拒绝），
+        // 对端会把这条请求换一条连接重发；这里不回应，但要照还额度并放弃这条流
+        if (!m_isDraining || streamId < m_rejectedFromStreamId)
+        {
+            return false;
+        }
+        // 拒绝时流的记录会被回收，同一条流的后续字节仍会走到「流表里没有它」那一支：
+        // 已拒绝过的流号只还额度，不再重建状态，也不再补一次取消
+        if (streamId <= m_lastRejectedDrainedStreamId)
+        {
+            if (m_streamCrediter && !data.empty())
+            {
+                m_streamCrediter(streamId, data.size());
+            }
+            return true;
+        }
+        m_lastRejectedDrainedStreamId = streamId;
+        rejectStreamAfterDrain(streamId, data);
+        return true;
     }
 
     void Http3Connection::rejectStreamAfterDrain(const std::int64_t streamId, const std::span<const std::uint8_t> data)
