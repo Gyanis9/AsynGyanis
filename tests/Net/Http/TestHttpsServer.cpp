@@ -1595,8 +1595,8 @@ namespace AsynGyanis::Net
 
         RunningHttpsServerFixture trustedFixture(makeLongTimeoutLimits(), std::chrono::milliseconds{100}, {}, HttpParserLimits{}, {}, kLoopbackCertificatePath, kLoopbackKeyPath);
         ASSERT_TRUE(trustedFixture.awaitRunning(kWaitTimeout)) << "回环证书服务端未进入接受循环";
-        const std::string url = "https://127.0.0.1:" + std::to_string(trustedFixture.listeningPort()) + "/hello";
-        const ScopedTrustedCertificateFile trustedCertificate(kLoopbackCertificatePath);
+        const std::string                         url = "https://127.0.0.1:" + std::to_string(trustedFixture.listeningPort()) + "/hello";
+        const ScopedTrustedCertificateFile        trustedCertificate(kLoopbackCertificatePath);
         const std::unique_ptr<HttpClientResponse> response = doHttpsGet(url);
         ASSERT_NE(response, nullptr) << "已把夹具证书设为受信根，静态入口仍拒：上下文沿用了上一次请求的冻结信任库";
         EXPECT_EQ(response->statusCode, 200);
@@ -2011,8 +2011,7 @@ namespace AsynGyanis::Net
             ASSERT_NE(closedPort, 0U);
         }
 
-        // 刻意走明文：客户端的 SSL_CTX 是进程级缓存，在这里建一次会把后跑的 TLS 用例的受信配置
-        // 挡在外面（NamesTheStageThatFailed 同一条顾虑）
+        // 刻意走明文：本用例只考建连失败这一段，不碰 TLS；需要 TLS 的用例各自装好自己的信任库
         const std::string     url                 = "http://127.0.0.1:" + std::to_string(closedPort) + "/";
         constexpr std::size_t kConcurrentRequests = 3U;
 

@@ -1,13 +1,13 @@
 // JwksKeyProvider 的用例：本地起一个「最小 JWKS 对端」（后台线程、回固定 JSON），主线程跑事件循环。
 // 覆盖场景：
 // - FetchesKeysAndVerifiesSignedToken（首次拉取 → 缓存可见 → 真令牌验过）
-// - RejectsStaleKeySetAfterMaximumAge（快照超过陈旧上限即拒，快照本身不丢）
 // - UnknownKidRequestsEarlierRefresh（未知 kid 拒 → 请求提前刷新 → 换键集后轮上）
 // - MalformedKeyFieldsAreSkippedInsteadOfKillingTheRefreshLoop（坏字段只跳过那条键，轮换照常）
 // - UnreachableEndpointReportsFailureAndRefusesBeforeFirstFetch（拉不到：lastError 有因、verify 拒）
 // - StartRejectsNonPositiveRefreshRequestSlice（非正分片会让轮换忙等，启动即抛）
 // - NumericKidTypesDoNotThrowFromVerify（JWKS 与令牌头的 kid 都是数字：读取口不抛，按无 kid 处理）
 // - DestroyingProviderWithSuspendedCoroutineIsSafe（挂起中选择析构——ASan 下无 UAF 即判据）
+// 另有 RejectsStaleKeySetAfterMaximumAge 覆盖陈旧上限：快照超过上限即拒绝验签，快照本身不丢。
 
 #include "Net/Http/Auth/JwksKeyProvider.h"
 

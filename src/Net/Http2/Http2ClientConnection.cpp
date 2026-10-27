@@ -885,7 +885,7 @@ namespace AsynGyanis::Net
             rejectStreamAsMalformedResponse(stream, std::format("流 {} 收到了不该有的 DATA：{}。RFC 9113 §8.1.1 要求按畸形响应处置，"
                                                                 "RFC 9110 §6.4.1 规定 HEAD、1xx、204、304 不带内容",
                                                                 streamId, !stream.isFinalStatusReceived ? "最终状态码还没到" : "响应按方法或状态码定义为无正文"));
-            // 越界这一批仍占着连接窗口：收下不还就是让整条连接的窗口一路漏
+            // 这一批仍占着连接窗口：收下不还就是让整条连接的窗口一路漏
             creditConnectionWindow(flowControlByteCount);
             return true;
         }

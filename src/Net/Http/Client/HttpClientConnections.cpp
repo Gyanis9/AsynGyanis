@@ -622,7 +622,7 @@ namespace AsynGyanis::Net
          * @param requestTimeout 整体时限
          * @param proxyRoute 非空即经代理：拨的是代理地址，请求走绝对形式（池键仍是目标）；
          *        路由是 `https://` 代理时连上之后先与代理做一次 TLS 握手再说话
-         * @param clientTls 复用的 TLS 客户端上下文，不可为空；http 目标经 https:// 代理时也要用它建外层 TLS
+         * @param clientTls 复用的 TLS 客户端上下文，可为空：明文直连不需要；经 https:// 代理时用它建外层 TLS
          * @return std::unique_ptr<HttpOutboundConnection> 连上了就交出连接，连接失败返回空
          */
         Core::Task<std::unique_ptr<HttpOutboundConnection>> establishPlainConnection(Core::EventLoop &loop, const HttpOutboundEndpointKey &key,
