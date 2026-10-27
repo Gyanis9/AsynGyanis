@@ -350,7 +350,7 @@ namespace AsynGyanis::Net
          * @param tlsPolicy 出站 TLS 的策略与信任库
          * @param proxyPolicy 出站代理策略：显式值为空时按 consultEnvironment 取进程环境，构造时读一次冻结
          * @note 前三支构造不带代理策略，等价于传一份默认的 `HttpProxyPolicy`（即默认就认
-         *       `http_proxy`/`https_proxy`/`no_proxy` 环境，与 curl/Go 的出站口径一致）；要整体
+         *       `http_proxy`/`https_proxy`/`no_proxy` 环境，与 curl 的出站口径一致）；要整体
          *       关掉环境识别就传 `consultEnvironment=false` 的那一份
          */
         explicit HttpClient(Core::EventLoop &loop, HttpOutboundConnectionPool::Config poolConfig, const Core::TlsPolicy &tlsPolicy, HttpProxyPolicy proxyPolicy);
