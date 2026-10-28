@@ -1,7 +1,8 @@
 // Redis 链路 TLS 的端到端用例：本文件自带一台「TLS 终止器」——裸 OpenSSL 服务端在 loopback 上
 // 接受密文、把明文拼给真 Redis（容器里的 redis 本身不带 TLS，所以终止器就是那条缺失的服务端）。
 // 判据落在「命令真的穿过了 TLS 往返」与三条校验去向（VerifyIdentity 正/负、VerifyCa 负、Required 正）
-// 以及 Preferred 回落到明文这一档上。门控：ASYN_REDIS_TEST_PASSWORD 未设置整组 GTEST_SKIP。
+// 以及 Preferred 回落到明文这一档上；终止器还能装订一份 OCSP 响应，用来钉住「VerifyCa 拒吊销、
+// Required 只加密不校验装订」。门控：ASYN_REDIS_TEST_PASSWORD 未设置整组 GTEST_SKIP。
 #include "Database/Common/ConnectionConfig.h"
 #include "Database/Common/DatabaseConnection.h"
 #include "Database/Common/DatabaseResult.h"
@@ -12,6 +13,7 @@
 #include "Platform/IO/FileDescriptor.h"
 #include "Platform/IO/Socket.h"
 #include "Platform/Platform.h"
+#include "Tls/OcspTestSupport.h"
 
 #include <gtest/gtest.h>
 
@@ -28,6 +30,7 @@
 #include <thread>
 
 #include <openssl/err.h>
+#include <openssl/ocsp.h>
 #include <openssl/ssl.h>
 
 namespace AsynGyanis::Database
@@ -84,8 +87,9 @@ namespace AsynGyanis::Database
         {
         public:
             TlsTerminatingRedisProxy(const std::filesystem::path &certificatePath, const std::filesystem::path &privateKeyPath, std::string upstreamHost,
-                                     const std::uint16_t upstreamPort) :
-                m_certificatePath(certificatePath), m_privateKeyPath(privateKeyPath), m_upstreamHost(std::move(upstreamHost)), m_upstreamPort(upstreamPort)
+                                     const std::uint16_t upstreamPort, std::string stapledOcspResponse = {}) :
+                m_certificatePath(certificatePath), m_privateKeyPath(privateKeyPath), m_upstreamHost(std::move(upstreamHost)), m_upstreamPort(upstreamPort),
+                m_stapledOcspResponse(std::move(stapledOcspResponse))
             {
             }
 
@@ -175,6 +179,12 @@ namespace AsynGyanis::Database
                     Platform::FileDescriptor::close(listener);
                     m_isFailed.store(true, std::memory_order_release);
                     return;
+                }
+
+                // 装订只在材料给了响应时进行：空响应保持「不装订」的原有握手面
+                if (!m_stapledOcspResponse.empty())
+                {
+                    static_cast<void>(AsynGyanis::TestSupport::installStapledResponse(serverContext, m_stapledOcspResponse));
                 }
 
                 m_port.store(ntohs(bound.sin_port), std::memory_order_release);
@@ -331,6 +341,7 @@ namespace AsynGyanis::Database
             std::filesystem::path      m_privateKeyPath;
             std::string                m_upstreamHost;
             std::uint16_t              m_upstreamPort{0};
+            std::string                m_stapledOcspResponse; ///< 非空时装订给客户端的 OCSP 响应（DER）
             std::thread                m_worker;
             std::atomic<bool>          m_isStopping{false};
             std::atomic<bool>          m_isFailed{false};
@@ -535,5 +546,79 @@ namespace AsynGyanis::Database
         RedisConnection connection(configuration);
         ASSERT_TRUE(connection.connect()) << connection.lastError();
         ASSERT_NE(connection.executeCommand({"PING"}), nullptr) << connection.lastError();
+    }
+
+    /**
+     * @brief VerifyCa 负向：装订的响应把叶证书判成已吊销，连接必须被拒
+     */
+    TEST(RedisTls, RejectsRevokedStapledOcspResponse)
+    {
+        std::string       skipReason;
+        const std::string password = readGatedPassword(skipReason);
+        if (!skipReason.empty())
+        {
+            GTEST_SKIP() << skipReason;
+        }
+        const ConnectionConfig upstream = upstreamConfigFromEnvironment(password);
+        const auto             material = AsynGyanis::TestSupport::makeOcspStaplingMaterial("redis_ocsp_revoked", V_OCSP_CERTSTATUS_REVOKED);
+        ASSERT_TRUE(material.has_value()) << "OCSP 测试材料生成失败";
+
+        TlsTerminatingRedisProxy proxy(material->leafCertificatePath, material->leafPrivateKeyPath, upstream.host, upstream.port, material->responseDer);
+        ASSERT_TRUE(proxy.start()) << "TLS 终止器没起来";
+
+        ConnectionConfig configuration             = upstream;
+        configuration.host                         = "127.0.0.1";
+        configuration.port                         = proxy.port();
+        configuration.tls.mode                     = DatabaseTlsPolicy::Mode::VerifyCa;
+        configuration.tls.certificateAuthorityFile = material->issuerCertificatePath.string();
+
+        RedisConnection connection(configuration);
+        EXPECT_FALSE(connection.connect()) << "吊销装订被当成了有效连接";
+        EXPECT_NE(connection.lastError().find("OCSP"), std::string::npos) << connection.lastError();
+    }
+
+    /**
+     * @brief Required 档：装订了吊销响应也只当加密链路，命令照样往返
+     * @details 本档不校链也不校装订，对端装什么都只影响加密面；用例钉住「只加密」这层语义，
+     *          防止日后把装订校验误接进 Required
+     */
+    TEST(RedisTls, RequiredModeIgnoresStapledOcspResponse)
+    {
+        std::string       skipReason;
+        const std::string password = readGatedPassword(skipReason);
+        if (!skipReason.empty())
+        {
+            GTEST_SKIP() << skipReason;
+        }
+        const ConnectionConfig upstream = upstreamConfigFromEnvironment(password);
+        const auto             material = AsynGyanis::TestSupport::makeOcspStaplingMaterial("redis_ocsp_required_ignored", V_OCSP_CERTSTATUS_REVOKED);
+        ASSERT_TRUE(material.has_value()) << "OCSP 测试材料生成失败";
+
+        // 与 VerifyIdentity 正路同一套「夹具可重建一次」的处置（缘由见那条用例的注释）
+        bool        isSucceeded = false;
+        std::string failureDetail;
+        std::size_t acceptedConnections = 0;
+        for (int attempt = 0; attempt < kFixtureAttemptCount && !isSucceeded; ++attempt)
+        {
+            TlsTerminatingRedisProxy proxy(material->leafCertificatePath, material->leafPrivateKeyPath, upstream.host, upstream.port, material->responseDer);
+            ASSERT_TRUE(proxy.start()) << "TLS 终止器没起来";
+
+            ConnectionConfig configuration = upstream;
+            configuration.host             = "127.0.0.1";
+            configuration.port             = proxy.port();
+            configuration.tls.mode         = DatabaseTlsPolicy::Mode::Required; // 不给 CA：只加密
+
+            RedisConnection connection(configuration);
+            if (!connection.connect())
+            {
+                failureDetail = connection.lastError() + " | 终止器：握手失败数=" + std::to_string(proxy.handshakeFailureCount()) + " 服务端原因=" + proxy.lastHandshakeError();
+                continue;
+            }
+            ASSERT_NE(connection.executeCommand({"PING"}), nullptr) << connection.lastError();
+            acceptedConnections = proxy.acceptedConnectionCount();
+            isSucceeded         = true;
+        }
+        ASSERT_TRUE(isSucceeded) << "夹具两次重建都没握上手：" << failureDetail;
+        EXPECT_EQ(acceptedConnections, 1U) << "PING 没有经过终止器";
     }
 } // namespace AsynGyanis::Database
