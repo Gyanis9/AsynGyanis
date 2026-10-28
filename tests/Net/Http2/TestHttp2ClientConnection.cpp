@@ -2119,6 +2119,33 @@ namespace AsynGyanis::Net
     }
 
     /**
+     * @brief 钉住：204 响应上的带 padding DATA 同样按畸形响应 RST
+     * @details PADDED 只说明帧尾多了填充字节，剥掉之后仍是正文帧；RFC 9110 §6.4.1 规定 204
+     *          不带内容，RFC 9113 §8.1.1 要求把这种额外 DATA 按畸形响应处置。只看净负载就当成
+     *          正文收下，会让这段本不该存在的字节混进调用方手里。
+     */
+    TEST(Http2ClientConnection, RejectsPaddedDataOnBodylessResponse)
+    {
+        HpackEncoder      peerEncoder;
+        const std::string headerBlock = peerEncoder.encode({HpackHeaderField{":status", "204"}});
+        std::string       paddedPayload(1U, static_cast<char>(1U)); // Pad Length 字段写明填充 1 字节
+        paddedPayload.append("b");
+        paddedPayload.push_back('\0');
+        const std::string script = makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 1U, headerBlock) +
+                                   makeFrame(Http2FrameType::Data, static_cast<std::uint8_t>(kHttp2FlagPadded | kHttp2FlagEndStream), 1U, paddedPayload);
+
+        const ScriptedResponseRun run = runScriptedResponse("GET", script);
+        EXPECT_TRUE(run.outcome.isStarted) << "前奏没走完，请求根本没上路";
+        EXPECT_NE(run.outcome.errorMessage.find("DATA"), std::string::npos) << run.outcome.errorMessage;
+        EXPECT_TRUE(run.outcome.body.empty()) << "被拒的字节混进了正文";
+        expectResetForStreamOne(run.received, Http2ErrorCode::ProtocolError);
+        EXPECT_TRUE(run.outcome.isHealthyAtEnd) << "一条流的畸形响应不该把整条连接判死";
+        const bool hasStreamWindowUpdate =
+                std::ranges::any_of(run.received.frames, [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::WindowUpdate && frame.header.streamId == 1U; });
+        EXPECT_FALSE(hasStreamWindowUpdate) << "已复位的流仍收到流级 WINDOW_UPDATE";
+    }
+
+    /**
      * @brief 钉住：最终状态码还没到就收到 DATA 同样按畸形响应 RST
      * @details RFC 9113 §8.1 要求响应以带最终状态码的 HEADERS 收尾；103 之后直接来 DATA，
      *          说明这段字节不属于任何一份可交付的响应。
@@ -2136,6 +2163,23 @@ namespace AsynGyanis::Net
         EXPECT_FALSE(
                 std::ranges::any_of(run.received.frames, [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::WindowUpdate && frame.header.streamId == 1U; }))
                 << "拒绝了 DATA 却又替这条流还了窗口";
+        EXPECT_TRUE(run.outcome.isHealthyAtEnd) << "一条流的畸形响应不该把整条连接判死";
+    }
+
+    /**
+     * @brief 钉住：任何响应头都还没到就先收到 DATA 时按畸形响应 RST
+     * @details RFC 9113 §8.1 规定响应以 HEADERS 起头；DATA 落在一条还没见过任何头块的流上，
+     *          说明这段字节不属于任何一份可交付的响应。按 §8.1.1 以流错误 PROTOCOL_ERROR
+     *          处置，连接留给别的流。
+     */
+    TEST(Http2ClientConnection, RejectsDataBeforeAnyResponseHeaders)
+    {
+        const std::string         script = makeFrame(Http2FrameType::Data, kHttp2FlagEndStream, 1U, "early");
+        const ScriptedResponseRun run    = runScriptedResponse("GET", script);
+        EXPECT_TRUE(run.outcome.isStarted) << "前奏没走完，请求根本没上路";
+        EXPECT_NE(run.outcome.errorMessage.find("DATA"), std::string::npos) << run.outcome.errorMessage;
+        EXPECT_TRUE(run.outcome.body.empty()) << "被拒的字节混进了正文";
+        expectResetForStreamOne(run.received, Http2ErrorCode::ProtocolError);
         EXPECT_TRUE(run.outcome.isHealthyAtEnd) << "一条流的畸形响应不该把整条连接判死";
     }
 
