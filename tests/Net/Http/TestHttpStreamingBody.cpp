@@ -222,11 +222,10 @@ namespace AsynGyanis::Net
     /**
      * @brief 钉住：带 trailer 段的分块请求在流式与普通两种路由上都「正文一段不少、尾部字段只进 trailer 档」
      * @details 这条形状压三点：① 终止块与 trailer 段的字节都不许算进正文（bytes 只数那 8 字节真实负载）；
-     *          ② trailer 里的「Content-Length: 999」既不进头部也不进 trailer 档——进了任何一档、
-     *          被下游读成长度，就是请求走私要的形状；③ 可交付的那条（X-Trailer-Only）两种派发都要读到，
-     *          且只能从 trailer 一档读到（getTrailerField）。流式一路的时序靠 `HttpRequestBody::readNext()`
-     *          的收口条件保证：它以解析器 `isComplete()` 为准，而 Trailer 阶段的空行正是收尾条件，
-     *          所以处理器看到流终点时尾部字段已经落进请求对象。
+     *          ② trailer 里的普通字段（X-Checksum、X-Trailer-Only）既不进头部也不改变正文边界；
+     *          ③ 可交付的两条尾部字段两种派发都要读到，且只能从 trailer 一档读到（getTrailerField）。
+     *          流式一路的时序靠 `HttpRequestBody::readNext()` 的收口条件保证：它以解析器 `isComplete()`
+     *          为准，而 Trailer 阶段的空行正是收尾条件，所以处理器看到流终点时尾部字段已经落进请求对象。
      *          两条响应带不同前缀，免得第二条重复命中第一条。
      */
     TEST(HttpStreamingBody, DeliversTrailerFieldsWithoutPollutingHeadersOnBothDispatchModes)
@@ -237,7 +236,7 @@ namespace AsynGyanis::Net
             {
                 return "bytes=" + std::to_string(bodyBytes) + "|cl=" + (request.getHeader("content-length").has_value() ? "yes" : "no") +
                        "|xt=" + (request.getHeader("x-trailer-only").has_value() ? "yes" : "no") + "|tr=" + (request.getHeader("trailer").has_value() ? "yes" : "no") +
-                       "|tf=" + request.getTrailerField("x-trailer-only").value_or("-") + "|tcl=" + (request.getTrailerField("content-length").has_value() ? "yes" : "no");
+                       "|tf=" + request.getTrailerField("x-trailer-only").value_or("-") + "|xc=" + request.getTrailerField("x-checksum").value_or("-");
             };
 
             router.postStreaming("/upload-trailer",
@@ -279,12 +278,12 @@ namespace AsynGyanis::Net
         {
             return std::string("POST ") + std::string(path) +
                    " HTTP/1.1\r\nHost: loopback\r\nTransfer-Encoding: chunked\r\n"
-                   "Trailer: Content-Length, X-Trailer-Only\r\n\r\n"
-                   "8\r\nabcdefgh\r\n0\r\nContent-Length: 999\r\nX-Trailer-Only: smuggled\r\n\r\n";
+                   "Trailer: X-Checksum, X-Trailer-Only\r\n\r\n"
+                   "8\r\nabcdefgh\r\n0\r\nX-Checksum: 999\r\nX-Trailer-Only: smuggled\r\n\r\n";
         };
 
         // 正文恰好是那 8 字节（trailer 段一段都不算进来）；头部只有真头部，尾部字段从 trailer 档读到
-        const std::string expectedReport{"bytes=8|cl=no|xt=no|tr=yes|tf=smuggled|tcl=no"};
+        const std::string expectedReport{"bytes=8|cl=no|xt=no|tr=yes|tf=smuggled|xc=999"};
         ASSERT_TRUE(client.sendText(makeTrailerRequest("/upload-trailer"), kWaitTimeout));
         std::string receivedText;
         ASSERT_TRUE(client.waitForText(receivedText, "stream|" + expectedReport, kWaitTimeout)) << "流式派发上的 trailer 请求读回来的是：" << receivedText;

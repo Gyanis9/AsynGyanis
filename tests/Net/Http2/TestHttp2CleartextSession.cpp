@@ -161,8 +161,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 拼一个只带普通头、并以上面收尾的尾部头块帧（RFC 9113 §8.1）
-         * @details 故意同时带一条 content-length：它是 h1 与 h2 共用的那张过滤表要拦的东西，
-         *          只带一个合法头的尾部块证明不了「交付」与「全量交付」的区别。
+         * @details 尾部头块里不得出现伪头（:method 之类），也不得出现定界与路由字段——
+         *          那类字段由连接层按流错误拒绝，这里要的是能交付给业务的普通尾部字段。
          * @param streamId 流号
          * @return std::string 完整帧字节
          */
@@ -171,7 +171,7 @@ namespace AsynGyanis::Net
             // 尾部头块里不得出现伪头（:method 之类），因此用普通头；它同时是 END_STREAM 的载体
             return encodeHttp2HeadersFrame(Http2HeadersPayload{.endStream           = true,
                                                                .endHeaders          = true,
-                                                               .headerBlockFragment = hpackLiteralField("x-trailer", "done") + hpackLiteralField("content-length", "999")},
+                                                               .headerBlockFragment = hpackLiteralField("x-trailer", "done") + hpackLiteralField("x-checksum", "42")},
                                            streamId);
         }
 
@@ -1159,12 +1159,12 @@ namespace AsynGyanis::Net
      *          尾部头块分支只把流置成 half-closed (remote) 而不产出收尾片段，这条请求就永远等不到
      *          收齐、不会进路由（客户端只能等到超时）。本用例的响应必须在时限内出现。
      *          响应回显「正文 + 从 trailer 档读到的值」两件事：尾部字段与正文挤在同一条收口信号上，
-     *          只验响应出现，验不出业务读得到它；content-length 必须读不到（它进的是过滤表不是业务）。
+     *          只验响应出现，验不出业务读得到它；x-checksum 与 x-trailer 都必须读得到。
      */
     TEST(Http2CleartextSession, ServesRequestWhoseBodyEndsWithTrailers)
     {
         const std::string_view   requestBody  = "trailed-body";
-        const std::string        expectedBody = std::string(requestBody) + "|tf=done|tcl=no";
+        const std::string        expectedBody = std::string(requestBody) + "|tf=done|xc=42";
         RunningHttpServerFixture fixture(
                 makeCleartextLimits(), std::chrono::milliseconds{30}, {},
                 [expectedBody](Router &router, Core::EventLoop &)
@@ -1174,7 +1174,7 @@ namespace AsynGyanis::Net
                                 {
                                     // 回显正文与 trailer：只有正文真被收齐、尾部字段也落了档，回显才等于预期
                                     response.setBody(std::string(request.body()) + "|tf=" + request.getTrailerField("x-trailer").value_or("-") +
-                                                     "|tcl=" + (request.getTrailerField("content-length").has_value() ? "yes" : "no"));
+                                                     "|xc=" + request.getTrailerField("x-checksum").value_or("-"));
                                     co_return;
                                 });
                 },

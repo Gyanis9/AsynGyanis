@@ -343,9 +343,10 @@ namespace AsynGyanis::Net
         /**
          * @brief 校验一条 trailer 行、按需收下该字段，并在尾部空行收尾整条报文
          * @details 语法与各项上限同头部行（条数与总长两道闸一并计入 trailer）。内容不并入请求头部，
-         *          而是移交给 HttpRequest::addTrailerField：定界字段（Content-Length、
-         *          Transfer-Encoding）与连接级字段在此丢弃，其余原样上交，避免同一份报文有两个
-         *          长度解释（请求走私面）。RFC 9110 §6.5.1 允许收端忽略「Trailer 头部未声明」的尾部
+         *          而是移交给 HttpRequest::addTrailerField：定界与路由字段（Content-Length、Host）
+         *          以及连接级字段在此判错、整条报文按 Malformed 拒绝（RFC 9110 §6.5.1 要求这类
+         *          字段在收到正文之前就能参与处理），其余原样上交，避免同一份报文有两个长度解释
+         *          （请求走私面）。RFC 9110 §6.5.1 允许收端忽略「Trailer 头部未声明」的尾部
          *          字段，本实现不采用那条放宽：声明头缺失在真实客户端里很常见，据此丢字段等于让业务
          *          拿不到数据，而这些字段本就进不了头部、影响不到报文边界。
          * @param line 去掉 CRLF 的 trailer 行；空行表示 trailer 段结束、报文收齐
