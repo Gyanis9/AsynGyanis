@@ -130,10 +130,22 @@ namespace AsynGyanis::Net
             return makeTokenFromJson(headerJson, payloadJson, privateKey);
         }
 
+        /// 一条 JWK 记录的文本（n/e 来自同一把公钥，kid 可换）
+        [[nodiscard]] std::string jwkEntry(const std::string &kid, const std::pair<std::string, std::string> &modulusExponent)
+        {
+            return R"({"kty":"RSA","kid":")" + kid + R"(","use":"sig","alg":"RS256","n":")" + modulusExponent.first + R"(","e":")" + modulusExponent.second + R"("})";
+        }
+
         /// 一份含单个 RSA 公钥的 JWKS 文档
         [[nodiscard]] std::string jwksDocument(const std::string &kid, const std::pair<std::string, std::string> &modulusExponent)
         {
-            return R"({"keys":[{"kty":"RSA","kid":")" + kid + R"(","use":"sig","alg":"RS256","n":")" + modulusExponent.first + R"(","e":")" + modulusExponent.second + R"("}]})";
+            return R"({"keys":[)" + jwkEntry(kid, modulusExponent) + "]}";
+        }
+
+        /// 一份含两条 RSA 公钥的 JWKS 文档（刷新用例靠客户端键数 1→2 判定第二次拉取已换入快照）
+        [[nodiscard]] std::string jwksDocumentWithTwoKeys(const std::string &firstKid, const std::string &secondKid, const std::pair<std::string, std::string> &modulusExponent)
+        {
+            return R"({"keys":[)" + jwkEntry(firstKid, modulusExponent) + "," + jwkEntry(secondKid, modulusExponent) + "]}";
         }
 
         /// 同一份文档，但 kid 写成数字（类型不符的读取面）
@@ -355,6 +367,32 @@ namespace AsynGyanis::Net
             loop.stop();
         }
 
+        /// 刷新场景：首拉只有 k1，随后对端换成 k1+k2；键数变 2 只可能发生在第二次拉取整份换入之后，
+        /// 比服务端的响应计数更能证明客户端拿到了新快照
+        Core::Task<void> refreshScenario(Core::EventLoop &loop, const std::shared_ptr<JwksKeyProvider> &provider, MiniJwksServer &server, const std::string &twoKeyDocument)
+        {
+            Core::Timer timer(loop);
+
+            // 阶段 1：首拉完成（一条键）
+            const auto phaseOneDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+            while (provider->cachedKeyCount() != 1U && std::chrono::steady_clock::now() < phaseOneDeadline)
+            {
+                co_await timer.waitFor(std::chrono::milliseconds{20});
+            }
+            EXPECT_EQ(provider->cachedKeyCount(), 1U) << "首次拉取没有在期限内完成，lastError=" << provider->lastError();
+
+            // 阶段 2：对端改成两条键，等到客户端键数变 2——此时第二次 fetchOnce 已整份换入，
+            // 而不是只发出了第二份响应
+            server.setBody(twoKeyDocument);
+            const auto phaseTwoDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+            while (provider->cachedKeyCount() != 2U && std::chrono::steady_clock::now() < phaseTwoDeadline)
+            {
+                co_await timer.waitFor(std::chrono::milliseconds{20});
+            }
+            EXPECT_EQ(provider->cachedKeyCount(), 2U) << "第二次拉取没有换入新快照，lastError=" << provider->lastError();
+            loop.stop();
+        }
+
         /// 坏字段场景：文档里同时有「n 被写成数字」的坏键与完好的键；阶段 2 再验证轮换仍然工作
         Core::Task<void> malformedKeyScenario(Core::EventLoop &loop, const std::shared_ptr<JwksKeyProvider> &provider, MiniJwksServer &server,
                                               const std::pair<std::string, std::string> &modulusExponent, const std::string &rotatedToken)
@@ -493,12 +531,18 @@ namespace AsynGyanis::Net
     TEST(JwksKeyProviderTest, RejectsNegativeMaximumKeySetAge)
     {
         Core::EventLoop loop;
-        EXPECT_THROW(
-                {
-                    const auto provider =
-                            JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl = "http://127.0.0.1:1/jwks", .maximumKeySetAge = std::chrono::milliseconds{-1}});
-                },
-                Base::InvalidArgumentException);
+        const auto      startWithNegativeAge = [&loop]
+        { return JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl = "http://127.0.0.1:1/jwks", .maximumKeySetAge = std::chrono::milliseconds{-1}}); };
+        try
+        {
+            static_cast<void>(startWithNegativeAge());
+            ADD_FAILURE() << "负上限被收下了，陈旧判定会把所有快照都算过期";
+        } catch (const Base::InvalidArgumentException &failure)
+        {
+            const std::string message = failure.what();
+            EXPECT_NE(message.find("maximumKeySetAge"), std::string::npos) << "原因没有点名是哪一项配置：" << message;
+            EXPECT_NE(message.find("不能为负"), std::string::npos) << message;
+        }
     }
 
     TEST(JwksKeyProviderTest, ZeroMaximumKeySetAgeNeverExpires)
@@ -537,16 +581,16 @@ namespace AsynGyanis::Net
         ASSERT_TRUE(server.start());
 
         Core::EventLoop loop;
-        // 周期只能取整秒（refreshInterval 的类型是 std::chrono::seconds）：1 秒远大于 200ms 上限，
-        // 第二次拉取成功时首次快照早已过期——若成功路径没有前移 fetchedAt，下面的验签仍会被判陈旧
-        auto provider  = JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl             = "http://127.0.0.1:" + std::to_string(server.port()) + "/jwks",
-                                                                             .refreshInterval     = std::chrono::seconds{1},
-                                                                             .refreshRequestSlice = std::chrono::milliseconds{50},
-                                                                             .maximumKeySetAge    = std::chrono::milliseconds{200}});
-        bool refreshed = false;
-        runControlTask(loop, waitUntilAndStop(loop, [&server] { return server.requestCount() >= 2; }, refreshed));
-        ASSERT_TRUE(refreshed) << "后台没有完成第二次拉取，lastError=" << provider->lastError();
+        // 周期只能取整秒（refreshInterval 的类型是 std::chrono::seconds）：1 秒远大于 400ms 上限，
+        // 第二次拉取换入新快照时首份快照已超上限——若成功路径没有前移 fetchedAt，下面的验签仍会被判陈旧。
+        // 就绪判据用客户端的键数（1→2），不用服务端的响应计数：后者只证明响应写出了，不证明快照换入了
+        auto provider = JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl             = "http://127.0.0.1:" + std::to_string(server.port()) + "/jwks",
+                                                                            .refreshInterval     = std::chrono::seconds{1},
+                                                                            .refreshRequestSlice = std::chrono::milliseconds{50},
+                                                                            .maximumKeySetAge    = std::chrono::milliseconds{400}});
+        runControlTask(loop, refreshScenario(loop, provider, server, jwksDocumentWithTwoKeys("k1", "k2", modulusExponent)));
 
+        // 键数变 2 后最多再过一个 20ms 的轮询粒度；400ms 上限的余量远大于这段延迟，而首份快照（约 1 秒前）必已陈旧
         const std::string    token = makeToken("k1", signingKey.get(), kNowSeconds + 3600);
         JwtClaimExpectations expectations;
         expectations.issuer   = "https://issuer.example";
