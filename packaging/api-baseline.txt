@@ -2,7 +2,7 @@
 # 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。
 # 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。
 # version=1.0.0
-# headers=311 entries=9228
+# headers=311 entries=9229
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64Decode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64UrlDecode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::string base64Encode(std::string_view bytes)
@@ -5904,7 +5904,6 @@ src/Net/Http3/Http3Connection.h	bool isLocalFinished
 src/Net/Http3/Http3Connection.h	bool isPeerFinished
 src/Net/Http3/Http3Connection.h	bool isTrailersSeen
 src/Net/Http3/Http3Connection.h	bool m_isBroken
-src/Net/Http3/Http3Connection.h	bool m_isDispatchingCallbacks
 src/Net/Http3/Http3Connection.h	bool m_isDraining
 src/Net/Http3/Http3Connection.h	bool m_isLocalServer
 src/Net/Http3/Http3Connection.h	bool m_isPeerGoAwayReceived
@@ -5924,6 +5923,7 @@ src/Net/Http3/Http3Connection.h	std::function<void(std::int64_t streamId, bool i
 src/Net/Http3/Http3Connection.h	std::function<void(std::int64_t streamId, std::span<const std::uint8_t> bytes)> onBodyBytes
 src/Net/Http3/Http3Connection.h	std::function<void(std::int64_t streamId, std::string_view name, std::string_view value, bool isTrailers)> onHeaderField
 src/Net/Http3/Http3Connection.h	std::function<void(std::int64_t streamId, std::string_view reason)> onMalformedRequest
+src/Net/Http3/Http3Connection.h	std::int64_t m_dispatchStreamId
 src/Net/Http3/Http3Connection.h	std::int64_t m_lastProcessedRequestStreamId
 src/Net/Http3/Http3Connection.h	std::int64_t m_lastRejectedDrainedStreamId
 src/Net/Http3/Http3Connection.h	std::int64_t m_localControlStreamId
@@ -5943,6 +5943,7 @@ src/Net/Http3/Http3Connection.h	std::optional<QpackEncoder> m_qpackEncoder
 src/Net/Http3/Http3Connection.h	std::size_t m_peerMaximumFieldSectionSizeByteCount
 src/Net/Http3/Http3Connection.h	std::size_t maximumFieldSectionSizeByteCount
 src/Net/Http3/Http3Connection.h	std::size_t maximumFrameByteCount
+src/Net/Http3/Http3Connection.h	std::size_t maximumRetainedAbandonedStreamCount
 src/Net/Http3/Http3Connection.h	std::size_t qpackMaximumBlockedStreamCount
 src/Net/Http3/Http3Connection.h	std::size_t qpackMaximumTableCapacityByteCount
 src/Net/Http3/Http3Connection.h	std::size_t sentByteCount

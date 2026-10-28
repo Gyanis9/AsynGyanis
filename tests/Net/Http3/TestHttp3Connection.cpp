@@ -1997,3 +1997,27 @@ TEST(Http3Connection, AbandoningTheStreamFromTheHeaderSectionStartedCallbackSkip
     // 读取器留到安全点才释放，因此这一趟已消化的字节仍能被量到并归还：丢掉就等于让对端的窗口一路漏
     EXPECT_EQ(transport.creditedOf(kRequestStreamId), headersFrame.size()) << "放弃流之后已消费的字节仍要还额度";
 }
+
+/**
+ * @brief 钉住：本地放弃的入站流超过上限时按连接错误收口
+ * @details 上限放进 LocalSettings，用例才能用两条流验证；正常并发远低于默认 4096。
+ */
+TEST(Http3Connection, ClosesTheConnectionWhenAbandonedStreamsExceedTheConfiguredLimit)
+{
+    FakeTransport                  transport;
+    EventLog                       events;
+    Http3Connection::LocalSettings settings;
+    settings.maximumRetainedAbandonedStreamCount = 2;
+    auto connection                              = makeConnection(transport, events, settings);
+
+    for (const std::int64_t streamId: {std::int64_t{0}, std::int64_t{4}, std::int64_t{8}})
+    {
+        std::string       encoderBytes;
+        const std::string headerBlock = encodeSection(minimalRequestFields(), encoderBytes);
+        connection->consumeStreamData(streamId, bytesOfText(makeFrame(0x01, headerBlock)), false);
+        connection->abandonInboundStream(streamId);
+    }
+
+    EXPECT_TRUE(connection->isBroken()) << "放弃第三条流后连接没有被收口";
+    EXPECT_EQ(connection->connectionErrorCode(), Http3ErrorCode::ExcessiveLoad) << "收口码没有指向过量负载";
+}

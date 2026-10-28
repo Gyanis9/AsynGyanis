@@ -137,6 +137,7 @@ namespace AsynGyanis::Net
             std::size_t maximumFieldSectionSizeByteCount{64U * 1024U}; ///< 本端愿收的最大头段字节数（RFC 9114 §4.2.2）
             std::size_t maximumFrameByteCount{8U * 1024U * 1024U};     ///< 单个帧能缓冲的上限，见 @warning
             bool        isExtendedConnectEnabled{true};                ///< 是否支持 RFC 9220 的扩展 CONNECT
+            std::size_t maximumRetainedAbandonedStreamCount{4096};     ///< 本地已放弃入站流的墓碑上限；超过按 H3_EXCESSIVE_LOAD 收口连接
         };
 
         /**
@@ -220,10 +221,10 @@ namespace AsynGyanis::Net
          *          RESET_STREAM/STOP_SENDING 由调用方另发，本入口只收协议层自己的账。
          *          幂等：重复调用不再发第二条取消指令，也不改变已经放弃的状态。
          * @note 流状态保留为轻量墓碑并只置放弃标记：本地 STOP_SENDING 之后到达的数据仍会交付到连接层，
-         *       摘掉状态会让随后的 HEADERS 按新流重建，处理器与副作用会再跑一遍。读取器、请求判定器与
-         *       响应判定器的释放可以推迟：在回调派发期间放弃的流留着它们，由 pruneAbandonedStream 在
-         *       当前安全点回收，回调因此可以在任意一帧处理到一半时安全地放弃自己这条流；
-         *       墓碑超过 4096 条时按 H3_EXCESSIVE_LOAD 收口整条连接
+         *       摘掉状态会让随后的 HEADERS 按新流重建，处理器与副作用会再跑一遍。被放弃的流正是当前
+         *       派发的那条时，读取器与两份判定器留到 pruneAbandonedStream 在当前安全点回收，回调因此
+         *       可以在任意一帧处理到一半时安全地放弃自己这条流；放弃别的流时这些成员当场释放。墓碑超过
+         *       `LocalSettings::maximumRetainedAbandonedStreamCount` 条时按 H3_EXCESSIVE_LOAD 收口整条连接
          */
         void abandonInboundStream(std::int64_t streamId);
 
@@ -567,8 +568,8 @@ namespace AsynGyanis::Net
         std::int64_t m_lastProcessedRequestStreamId{-1};
         bool         m_isUsable{false}; ///< 三条本端单向流是否都开出来了
         bool         m_isBroken{false}; ///< 是否已作废：作废后除取走待发字节与销毁外没有合法动作
-        /// 是否正在派发上层回调：置位期间放弃的流入站读取器与判定器要留到安全点再释放
-        bool           m_isDispatchingCallbacks{false};
+        /// 正在派发回调的流号：等于该号的流被放弃时，入站读取器与判定器要留到安全点再释放。-1 表示不在派发中
+        std::int64_t   m_dispatchStreamId{-1};
         Http3ErrorCode m_connectionErrorCode{Http3ErrorCode::NoError}; ///< 作废原因对应的线上错误码
         std::string    m_connectionErrorReason;                        ///< 作废原因的中文文本，供日志与关闭帧取用
     };

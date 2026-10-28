@@ -34,32 +34,30 @@ namespace AsynGyanis::Net
         /// 一帧比对方肯给的流窗口还大就永远凑不齐（本端自己给每条流宣告的是 256 KiB，各家同量级）
         constexpr std::size_t kMaximumDataPayloadByteCount = 16U * 1024U;
 
-        /// 本地已放弃的入站流墓碑上限：超过它说明本端自己在一段很短的时间里收口了大量流
-        constexpr std::size_t kMaximumRetainedAbandonedStreamCount = 4096;
-
         /**
-         * @brief 回调派发期间置位，析构时复位
-         * @details 上层回调可以反过来调用 abandonInboundStream。此刻帧循环手里还握着帧载荷视图
-         *          （指向该流读取器的缓冲）与 StreamState 引用，当场释放读取器就是悬空引用。
-         *          置位期间 abandonInboundStream 只标记放弃，读取器与判定器交给 pruneAbandonedStream
-         *          在安全点回收
+         * @brief 记录当前正在派发的流号，析构时恢复原值
+         * @details 上层回调可以反过来调用 abandonInboundStream。此刻帧循环手里还握着该流帧载荷视图
+         *          （指向读取器缓冲）与 StreamState 引用，当场释放读取器就是悬空引用。派发期间放弃的
+         *          正是这条流时，abandonInboundStream 只标记放弃，读取器与判定器交给
+         *          pruneAbandonedStream 在安全点回收；放弃别的流不受此限，它的帧视图不在当前栈上
          */
         class CallbackDispatchGuard final
         {
         public:
-            explicit CallbackDispatchGuard(bool &flag) noexcept : m_flag(flag)
+            CallbackDispatchGuard(std::int64_t &slot, const std::int64_t value) noexcept : m_slot(slot), m_previous(slot)
             {
-                m_flag = true;
+                m_slot = value;
             }
             ~CallbackDispatchGuard()
             {
-                m_flag = false;
+                m_slot = m_previous;
             }
             CallbackDispatchGuard(const CallbackDispatchGuard &)            = delete;
             CallbackDispatchGuard &operator=(const CallbackDispatchGuard &) = delete;
 
         private:
-            bool &m_flag;
+            std::int64_t &m_slot;
+            std::int64_t  m_previous;
         };
 
         /// 帧层的错误类别映射成线上码：布局不合是帧错误，撑破缓冲是过量负载（RFC 9114 §8.1）
@@ -515,7 +513,7 @@ namespace AsynGyanis::Net
     void Http3Connection::consumeRequestStream(const std::int64_t streamId, const std::span<const std::uint8_t> data, const bool isEndStream)
     {
         // 本函数整段都在派发回调：期间上层可能放弃这条流，读取器与判定器要留到安全点再释放
-        const CallbackDispatchGuard dispatchGuard(m_isDispatchingCallbacks);
+        const CallbackDispatchGuard dispatchGuard(m_dispatchStreamId, streamId);
         // 这条流是不是刚见到：决定要不要按排空通告拒绝，也决定 GOAWAY 该报哪个标识
         const bool isNewRequestStream = !m_streams.contains(streamId);
         if (isNewRequestStream && rejectNewStreamAfterDrain(streamId, data))
@@ -881,7 +879,7 @@ namespace AsynGyanis::Net
     void Http3Connection::deliverResumedFieldSection(const std::int64_t streamId)
     {
         // 本函数整段都在派发回调：期间上层可能放弃这条流，读取器与判定器要留到安全点再释放
-        const CallbackDispatchGuard dispatchGuard(m_isDispatchingCallbacks);
+        const CallbackDispatchGuard dispatchGuard(m_dispatchStreamId, streamId);
         if (m_isBroken)
         {
             // 同一批被唤醒的流里，前一条已经把连接判死（动态表错位）：余下的不再续解，也不补收尾
@@ -1199,19 +1197,20 @@ namespace AsynGyanis::Net
         {
             entry->second.isFieldSectionBlocked = false;
             entry->second.isAbandoned           = true;
-            if (!m_isDispatchingCallbacks)
+            if (m_dispatchStreamId != streamId)
             {
-                // 不在回调里：此刻没人握着读取器缓冲上的视图，可以当场释放
+                // 当前派发的不是这条流：此刻没人握着它读取器缓冲上的视图，可以当场释放
                 entry->second.reader.reset();
                 entry->second.validator.reset();
                 entry->second.responseValidator.reset();
             }
-            // 回调里放弃的流不在这里释放：上层可能正握着该读取器缓冲上的帧载荷视图与 StreamState
+            // 正被派发的那条流不在这里释放：上层可能正握着该读取器缓冲上的帧载荷视图与 StreamState
             // 引用，等 pruneAbandonedStream 在当前安全点回收
             const std::size_t abandonedCount = static_cast<std::size_t>(std::ranges::count_if(m_streams, [](const auto &item) { return item.second.isAbandoned; }));
-            if (abandonedCount > kMaximumRetainedAbandonedStreamCount)
+            if (abandonedCount > m_localSettings.maximumRetainedAbandonedStreamCount)
             {
-                breakConnection(Http3ErrorCode::ExcessiveLoad, std::format("本地已放弃的入站流超过 {} 条：本端不再为它们保留墓碑", kMaximumRetainedAbandonedStreamCount));
+                breakConnection(Http3ErrorCode::ExcessiveLoad,
+                                std::format("本地已放弃的入站流超过 {} 条：本端不再为它们保留墓碑", m_localSettings.maximumRetainedAbandonedStreamCount));
             }
         }
     }
