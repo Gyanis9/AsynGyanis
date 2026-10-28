@@ -1,6 +1,6 @@
 // TestQuicTlsContext.cpp —— QUIC 的 TLS 胶水（RFC 9001 §4.1）用例
 //
-// 覆盖四块：
+// 覆盖六块：
 //   1) 内存里跑完整握手：两端各一个上下文，把 TLS 记录按级别互相搬运，不碰 socket、不起网络，因此
 //      结果与调度无关；轮数有上限，收敛不了就是失败而不是挂住；
 //   2) 方向与级别：断言「服务端的写密钥 == 客户端的读密钥」（三个字段逐字节比），以及第一条
@@ -8,16 +8,19 @@
 //      密钥切换自己维护（写方向定产出级别、读方向定入站缓冲），这两条断言正是钉住那个跟踪的；
 //   3) transport parameters 原样往返：本类不解释其语义，只保证交回来的字节与对端设进去的一致；
 //   4) 失败路径：喂进状态机不接受的消息要判 Failed（而不是继续等数据），且能拿到 TLS 告警码；
-//   5) 参数所有权：交进来的参数缓冲在构造之后销毁也要能握手——OpenSSL 只记指针，副本必须由本类留。
-// 证书用仓库内的自签夹具（与 HTTPS 用例同一份），因此不依赖任何外部服务。
+//   5) 参数所有权：交进来的参数缓冲在构造之后销毁也要能握手——OpenSSL 只记指针，副本必须由本类留；
+//   6) OCSP 装订：客户端开启对端校验并请求状态时，装订的 GOOD 响应放行、REVOKED 响应拒握手。
+// 证书用仓库内的自签夹具（与 HTTPS 用例同一份）；OCSP 用例的叶证书在运行期由该夹具签发，同样不碰外部服务。
 
 #include "Net/Quic/Crypto/QuicTlsContext.h"
 
 #include "ExpectedAssertions.h"
 #include "NetTestSupport.h"
+#include "Tls/OcspTestSupport.h"
 
 #include <gtest/gtest.h>
 
+#include <openssl/ocsp.h>
 #include <openssl/ssl.h>
 
 #include <cstdint>
@@ -78,6 +81,33 @@ namespace AsynGyanis::Net
                     SSL_CTX_free(holder.m_context);
                     holder.m_context = nullptr;
                 }
+                return holder;
+            }
+
+            /// 建一个装订了指定 OCSP 响应的服务端上下文：叶证书与响应由测试材料提供
+            [[nodiscard]] static FixtureContext serverWithStapling(const AsynGyanis::TestSupport::OcspStaplingMaterial &material)
+            {
+                FixtureContext holder;
+                holder.m_context = SSL_CTX_new(TLS_server_method());
+                SSL_CTX_set_min_proto_version(holder.m_context, TLS1_3_VERSION);
+                if (SSL_CTX_use_certificate_file(holder.m_context, material.leafCertificatePath.string().c_str(), SSL_FILETYPE_PEM) != 1 ||
+                    SSL_CTX_use_PrivateKey_file(holder.m_context, material.leafPrivateKeyPath.string().c_str(), SSL_FILETYPE_PEM) != 1 ||
+                    !AsynGyanis::TestSupport::installStapledResponse(holder.m_context, material.responseDer))
+                {
+                    SSL_CTX_free(holder.m_context);
+                    holder.m_context = nullptr;
+                }
+                return holder;
+            }
+
+            /// 建一个校验对端证书并请求 OCSP 装订的客户端上下文：签发者作为信任锚装入
+            [[nodiscard]] static FixtureContext clientVerifying(const std::filesystem::path &issuerPath)
+            {
+                FixtureContext holder;
+                holder.m_context = SSL_CTX_new(TLS_client_method());
+                SSL_CTX_set_min_proto_version(holder.m_context, TLS1_3_VERSION);
+                SSL_CTX_set_tlsext_status_type(holder.m_context, TLSEXT_STATUSTYPE_ocsp);
+                AsynGyanis::TestSupport::enableClientVerification(holder.m_context, issuerPath);
                 return holder;
             }
 
@@ -250,6 +280,78 @@ namespace AsynGyanis::Net
         EXPECT_EQ(progress, QuicTlsProgress::Failed);
         EXPECT_TRUE(server.alert().has_value()) << "失败要靠告警码给收口原因，不能只报个失败";
         EXPECT_FALSE(server.isHandshakeCompleted());
+    }
+
+    /**
+     * @brief 服务端装订的响应说叶证书已吊销：客户端必须拒绝这次握手，并给出 OCSP 原因
+     */
+    TEST(QuicTlsContext, RejectsRevokedStapledOcspResponse)
+    {
+        const auto material = AsynGyanis::TestSupport::makeOcspStaplingMaterial("quic_ocsp_revoked", V_OCSP_CERTSTATUS_REVOKED);
+        ASSERT_TRUE(material.has_value()) << "OCSP 测试材料生成失败";
+        const FixtureContext serverContext = FixtureContext::serverWithStapling(*material);
+        const FixtureContext clientContext = FixtureContext::clientVerifying(material->issuerCertificatePath);
+        ASSERT_NE(serverContext.get(), nullptr);
+        ASSERT_NE(clientContext.get(), nullptr);
+
+        const auto                  serverParameters = makeTransportParameters(0x00, "8394c8f03e515708");
+        const auto                  clientParameters = makeTransportParameters(0x00, "f0eec687a7eb7f48");
+        QuicTlsContext              server(*serverContext.get(), true, serverParameters);
+        const QuicClientTlsSettings clientSettings{.hostName = "asyngyanis-ocsp-leaf"};
+        QuicTlsContext              client(*clientContext.get(), false, clientParameters, &clientSettings);
+
+        for (int round = 0; round < 20; ++round)
+        {
+            static_cast<void>(server.drive());
+            const QuicTlsProgress clientProgress = client.drive();
+            shuttle(client, server);
+            shuttle(server, client);
+            if (clientProgress == QuicTlsProgress::Failed)
+            {
+                break;
+            }
+            if (server.isHandshakeCompleted() && client.isHandshakeCompleted())
+            {
+                break;
+            }
+        }
+
+        EXPECT_FALSE(client.isHandshakeCompleted()) << "吊销装订被当成了有效握手";
+        EXPECT_NE(client.failureReason().find("OCSP"), std::string::npos) << client.failureReason();
+    }
+
+    /**
+     * @brief 服务端装订的响应说叶证书状态正常：握手要完成，且不留下失败原因
+     */
+    TEST(QuicTlsContext, AcceptsGoodStapledOcspResponse)
+    {
+        const auto material = AsynGyanis::TestSupport::makeOcspStaplingMaterial("quic_ocsp_good", V_OCSP_CERTSTATUS_GOOD);
+        ASSERT_TRUE(material.has_value()) << "OCSP 测试材料生成失败";
+        const FixtureContext serverContext = FixtureContext::serverWithStapling(*material);
+        const FixtureContext clientContext = FixtureContext::clientVerifying(material->issuerCertificatePath);
+        ASSERT_NE(serverContext.get(), nullptr);
+        ASSERT_NE(clientContext.get(), nullptr);
+
+        const auto                  serverParameters = makeTransportParameters(0x00, "8394c8f03e515708");
+        const auto                  clientParameters = makeTransportParameters(0x00, "f0eec687a7eb7f48");
+        QuicTlsContext              server(*serverContext.get(), true, serverParameters);
+        const QuicClientTlsSettings clientSettings{.hostName = "asyngyanis-ocsp-leaf"};
+        QuicTlsContext              client(*clientContext.get(), false, clientParameters, &clientSettings);
+
+        for (int round = 0; round < 20; ++round)
+        {
+            static_cast<void>(server.drive());
+            static_cast<void>(client.drive());
+            shuttle(client, server);
+            shuttle(server, client);
+            if (server.isHandshakeCompleted() && client.isHandshakeCompleted())
+            {
+                break;
+            }
+        }
+
+        EXPECT_TRUE(client.isHandshakeCompleted()) << client.failureReason();
+        EXPECT_TRUE(client.failureReason().empty()) << "GOOD 装订不该留下失败原因：" << client.failureReason();
     }
 
     /**
