@@ -346,8 +346,8 @@ namespace AsynGyanis::Net
          *          而是移交给 HttpRequest::addTrailerField：定界与路由字段（Content-Length、Host）
          *          以及连接级字段在此判错、整条报文按 Malformed 拒绝（RFC 9110 §6.5.1 要求这类
          *          字段在收到正文之前就能参与处理），其余原样上交，避免同一份报文有两个长度解释
-         *          （请求走私面）。RFC 9110 §6.5.1 允许收端忽略「Trailer 头部未声明」的尾部
-         *          字段，本实现不采用那条放宽：声明头缺失在真实客户端里很常见，据此丢字段等于让业务
+         *          （请求走私面）。RFC 9112 §7.1.2 允许收端在去掉 chunked 编码时保留或丢弃
+         *          尾部字段，本实现选择保留：声明头缺失在真实客户端里很常见，据此丢字段等于让业务
          *          拿不到数据，而这些字段本就进不了头部、影响不到报文边界。
          * @param line 去掉 CRLF 的 trailer 行；空行表示 trailer 段结束、报文收齐
          * @return true 合法
@@ -419,7 +419,8 @@ namespace AsynGyanis::Net
 
         std::string m_pendingLine; ///< 尚未等到 CRLF 的半行（可能跨多次 parse()）
         /// 本条报文收到的 trailer 字段，按线上到达顺序攒着，等尾部空行（报文收齐）一次交给请求对象。
-        /// 攒在这里而不是直接写进请求：定界类与连接级的名字要在这一步之前筛掉
+        /// 攒在这里而不是直接写进请求：定界、路由与连接级的名字在 parseTrailerLine 就判错，
+        /// 整条报文按 Malformed 拒绝，根本到不了这份暂存
         std::vector<std::pair<std::string, std::string>> m_trailerFields;
 
         /// 半行暂存是否已作为视图交出去（交出去的视图用完之前不能清，收回之前不能拼）

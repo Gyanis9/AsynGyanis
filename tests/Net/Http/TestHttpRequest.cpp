@@ -222,10 +222,10 @@ namespace AsynGyanis::Net
      *          禁止的正是这个形状）；两档各自可读，业务问哪一档就只有哪一档的答案。
      */
     /**
-     * @brief 钉住：定义报文边界与权威目标的字段不会从尾段交给业务（三条通道同一把尺）
-     * @details h1 在解析器里就把这几类丢掉，而 h2/h3 的尾字段是从 `addTrailerField` 这个入口交进来的，
-     *          过滤只有落在这一处才对得上同一把尺——否则同一条报文只在 h2 上让业务读到一个尾段
-     *          content-length，那就是「两个长度解释」的走私面（RFC 9110 §6.5.1）。
+     * @brief 钉住：直接调 API 时，定义报文边界与权威目标的字段不会从尾段交给业务
+     * @details h1 的解析器与 h2/h3 的连接层都已把这几类字段判错、拒绝整条报文，正常路径到不了
+     *          这个入口；此处过滤是给直接调用 `addTrailerField` 的调用方兜底——否则同一条报文
+     *          会多出第二个长度解释，成为请求走私面（RFC 9110 §6.5.1）。
      *          名字先归一化再比：对端写「Content-Length」与「content-length」是同一个字段。
      */
     TEST(HttpRequest, DropsTrailerFieldsThatDefineMessageBoundaries)

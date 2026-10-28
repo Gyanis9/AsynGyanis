@@ -144,7 +144,8 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] std::optional<std::string> getTrailerField(std::string_view name) const;
 
-        /// 本条请求是否带有可交付的 trailer 字段（被解析侧按规则丢弃的那些不算，见 HttpParser）
+        /// 本条请求是否带有可交付的 trailer 字段（携带定界、路由或连接级尾字段的请求在解析侧
+        /// 整条拒绝，到不了这个对象）
         [[nodiscard]] bool hasTrailerFields() const noexcept
         {
             return m_trailerStore.has_value();

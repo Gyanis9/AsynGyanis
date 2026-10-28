@@ -3,7 +3,7 @@
 //      大写十六进制、终止块后直接收尾；跨报文不串尾部字段；
 //   二. 增量语义：逐字节喂入与一次喂入等价、任意前缀都不提前判完成；
 //   三. 拒绝面：Content-Length 与 Transfer-Encoding 并存、非 chunked 编码、块大小非法、
-//       块大小行与块数据后缺 CRLF、trailer 行畸形、trailer 里的定界或路由字段、
+//       块大小行与块数据后缺 CRLF、trailer 行畸形、trailer 里的定界、路由或连接级字段、
 //       单块大小与解码后总长超上限。
 // HttpParser 的上限常量是私有成员，测试侧按同一口径复述一份数值。
 
@@ -174,7 +174,8 @@ namespace AsynGyanis::Net
      */
     TEST(HttpParserChunked, RejectsFramingAndRoutingFieldsInTrailer)
     {
-        for (const std::string_view forbidden: {"Content-Length: 999\r\n", "Host: other.example\r\n", "Connection: close\r\n"})
+        for (const std::string_view forbidden: {"Content-Length: 999\r\n", "Host: other.example\r\n", "Transfer-Encoding: chunked\r\n", "Connection: close\r\n",
+                                                "Keep-Alive: timeout=5\r\n", "Proxy-Connection: keep-alive\r\n", "Upgrade: h2c\r\n"})
         {
             const std::string message = makeChunkedMessage("5\r\nhello\r\n0\r\n" + std::string(forbidden) + "X-Checksum: abc\r\n\r\n");
             HttpParser        parser;

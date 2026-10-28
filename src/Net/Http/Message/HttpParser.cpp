@@ -743,7 +743,7 @@ namespace AsynGyanis::Net
         std::string normalizedName = HttpHeaderFieldStore::toCanonicalHeaderName(trailerName);
         if (normalizedName == "content-length" || normalizedName == "host" || isConnectionSpecificHeaderName(normalizedName))
         {
-            failMalformed("HTTP 报文解析失败：尾部头块里出现定界或路由字段「" + normalizedName +
+            failMalformed("HTTP 报文解析失败：尾部头块里出现定界、路由或连接级字段「" + normalizedName +
                           "」：RFC 9110 §6.5.1 要求这类字段在收到正文之前就能参与处理，不得作为 trailer 发送");
             return false;
         }

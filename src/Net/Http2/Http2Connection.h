@@ -183,7 +183,8 @@ namespace AsynGyanis::Net
         /// 这条流到此为止时一并交出的尾部字段（RFC 9113 §8.1 的 trailing header 块），按线上到达顺序。
         /// 只有尾部头块造出的那条收口信号会非空——尾部头块必须自带 END_STREAM（§8.1），因此「正文收齐」
         /// 与「尾部字段到齐」天然是同一件事，不需要另一条事件通道去排先后。
-        /// 定界字段（content-length）与伪头不会出现在这里，连接层已按 h1 同一张表筛掉/判错
+        /// 定界与路由字段（content-length、host）以及伪头由连接层判错、作废整条流，
+        /// 能出现在这里的只有合法字段；连接级字段同样按 h1 那张表拒掉
         std::vector<HpackHeaderField> trailerFields;
     };
 
@@ -762,7 +763,8 @@ namespace AsynGyanis::Net
         [[nodiscard]] static bool acceptRequestTargetPath(std::string_view method, std::string_view path, std::string *errorText);
 
         /**
-         * @brief 校验尾部头块的语法：禁止伪头与连接特定头、头名必须全小写
+         * @brief 校验尾部头块的语法：禁止伪头、连接特定头与定界/路由字段（content-length、host），
+         *        头名必须全小写
          * @param headerFields 解码后的头列表（按到达顺序）
          * @param errorText 输出参数：失败时的中文原因（进入调用时先清空）
          * @return true 头列表是一个合法的尾部头块

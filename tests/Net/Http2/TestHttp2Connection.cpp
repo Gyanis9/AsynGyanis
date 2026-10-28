@@ -2416,7 +2416,9 @@ namespace AsynGyanis::Net
 
             const std::string trailerBlock = hpackLiteralField(field, "999");
             EXPECT_EQ(feed(connection, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, trailerBlock)), Http2ConnectionFeedStatus::NeedMore);
-            EXPECT_NE(expectStreamRejected(connection, 1U).find(std::string(field)), std::string::npos);
+            const std::string rejectionText = expectStreamRejected(connection, 1U);
+            EXPECT_NE(rejectionText.find(std::string(field)), std::string::npos);
+            EXPECT_NE(rejectionText.find("RFC 9110"), std::string::npos) << rejectionText;
             EXPECT_TRUE(connection.takeReceivedData().empty()) << "坏尾段仍把收尾信号交给了上层";
         }
     }
