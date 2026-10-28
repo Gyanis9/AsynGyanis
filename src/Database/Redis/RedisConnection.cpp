@@ -1180,16 +1180,21 @@ namespace AsynGyanis::Database
             return false;
         }
 
-        // 握手成功后校验对端装订的 OCSP 响应：未装订时校验函数直接返回，不改变原有连接面；
-        // 收到坏响应则在登记会话之前拒掉，绝不让一条降级的 TLS 链路进入命令阶段
-        try
+        // 只有核链的两档（VerifyCa / VerifyIdentity）校验装订：握手里验过链，响应的签名与
+        // CertID 才有链可对。Required 与 Preferred 用 SSL_VERIFY_NONE 握手，只保证加密，
+        // 对端装了响应也一概忽略。未装订时校验函数直接返回，不改变原有连接面；收到坏响应
+        // 则在登记会话之前拒掉，绝不让一条装订不合格的链路进入命令阶段
+        if (isChainVerified)
         {
-            Core::verifyStapledOcspResponse(ssl);
-        } catch (const Base::Exception &failure)
-        {
-            m_lastError = "Redis 链路 TLS 装订校验失败（档位 " + std::string(databaseTlsModeName(mode)) + "）：" + failure.what();
-            SSL_free(ssl);
-            return false;
+            try
+            {
+                Core::verifyStapledOcspResponse(ssl);
+            } catch (const Base::Exception &failure)
+            {
+                m_lastError = "Redis 链路 TLS 装订校验失败（档位 " + std::string(databaseTlsModeName(mode)) + "）：" + failure.what();
+                SSL_free(ssl);
+                return false;
+            }
         }
 
         // 换钩子：会话挂到 privctx，读/写/关闭三处此后全走 TLS。redisFree 会按

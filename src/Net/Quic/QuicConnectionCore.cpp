@@ -1229,13 +1229,17 @@ namespace AsynGyanis::Net
             adoptTlsRecords();
             if (progress == QuicTlsProgress::Failed)
             {
-                if (const std::string &failureReason = m_tls->failureReason(); !failureReason.empty())
+                const std::string &failureReason = m_tls->failureReason();
+                if (const std::optional<std::uint8_t> alert = m_tls->alert(); alert.has_value())
                 {
-                    // 客户端本地判据（如装订校验）留下的原因没有告警码可映射，按通用协议错误收口
+                    // RFC 9001 §4.8：TLS 告警按 0x100 + 告警码映射成 CRYPTO_ERROR。本端自造的
+                    // 告警（如装订校验失败补的 bad_certificate_status_response）走同一条映射，
+                    // 校验留下的详细原因作为收口文案
+                    beginClose(kQuicCryptoErrorBase + *alert, failureReason.empty() ? "TLS 握手失败，错误码是 RFC 9001 §4.8 映射出的 CRYPTO_ERROR" : failureReason, now);
+                } else if (!failureReason.empty())
+                {
+                    // 没有告警码可映射的本地判据按通用协议错误收口
                     beginClose(kQuicProtocolViolation, failureReason, now);
-                } else if (const std::optional<std::uint8_t> alert = m_tls->alert(); alert.has_value())
-                {
-                    beginClose(kQuicCryptoErrorBase + *alert, "TLS 握手失败，错误码是 RFC 9001 §4.8 映射出的 CRYPTO_ERROR", now);
                 } else
                 {
                     beginClose(kQuicProtocolViolation, "TLS 拒绝了握手数据", now);

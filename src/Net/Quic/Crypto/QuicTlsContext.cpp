@@ -216,9 +216,10 @@ namespace AsynGyanis::Net
             const int handshakeResult = SSL_do_handshake(m_session);
             if (handshakeResult == 1)
             {
-                // 客户端校验对端装订的 OCSP 响应：坏响应要在这里拒掉，不能先标记握手完成再补查。
-                // 未装订时校验函数直接返回，服务端不提供 OCSP 的既有行为不变
-                if (!m_isServerSide)
+                // 客户端且上下文开了 SSL_VERIFY_PEER 才核对装订：没开校验时拿不到已校验的链，
+                // 响应无从验签。坏响应要在这里拒掉，不能先标记握手完成再补查；未装订时校验
+                // 函数直接返回，服务端不提供 OCSP 的既有行为不变
+                if (!m_isServerSide && (SSL_get_verify_mode(m_session) & SSL_VERIFY_PEER) != 0)
                 {
                     try
                     {
@@ -226,6 +227,9 @@ namespace AsynGyanis::Net
                     } catch (const Base::Exception &failure)
                     {
                         m_failureReason = failure.what();
+                        // 告警码让上层按 RFC 9001 §4.8 映射成 CRYPTO_ERROR：装订不合格属于
+                        // 证书状态问题，不能混进 PROTOCOL_VIOLATION
+                        m_alert = SSL_AD_BAD_CERTIFICATE_STATUS_RESPONSE;
                         return QuicTlsProgress::Failed;
                     }
                 }
