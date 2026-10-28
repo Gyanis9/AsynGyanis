@@ -2168,7 +2168,7 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 钉住：任何响应头都还没到就先收到 DATA 时按畸形响应 RST
-     * @details RFC 9113 §8.1 规定响应以 HEADERS 起头；DATA 落在一条还没见过任何头块的流上，
+     * @details RFC 9113 §8.1 规定响应以 HEADERS 起头；DATA 落在一条还没见过任何响应头块的流上，
      *          说明这段字节不属于任何一份可交付的响应。按 §8.1.1 以流错误 PROTOCOL_ERROR
      *          处置，连接留给别的流。
      */

@@ -2000,7 +2000,7 @@ TEST(Http3Connection, AbandoningTheStreamFromTheHeaderSectionStartedCallbackSkip
 
 /**
  * @brief 钉住：本地放弃的入站流超过上限时按连接错误收口
- * @details 上限放进 LocalSettings，用例才能用两条流验证；正常并发远低于默认 4096。
+ * @details 上限放进 LocalSettings，用例才能用三条流验证；正常并发远低于默认 4096。
  */
 TEST(Http3Connection, ClosesTheConnectionWhenAbandonedStreamsExceedTheConfiguredLimit)
 {
@@ -2010,12 +2010,18 @@ TEST(Http3Connection, ClosesTheConnectionWhenAbandonedStreamsExceedTheConfigured
     settings.maximumRetainedAbandonedStreamCount = 2;
     auto connection                              = makeConnection(transport, events, settings);
 
+    std::size_t abandonedCount = 0;
     for (const std::int64_t streamId: {std::int64_t{0}, std::int64_t{4}, std::int64_t{8}})
     {
         std::string       encoderBytes;
         const std::string headerBlock = encodeSection(minimalRequestFields(), encoderBytes);
         connection->consumeStreamData(streamId, bytesOfText(makeFrame(0x01, headerBlock)), false);
         connection->abandonInboundStream(streamId);
+        ++abandonedCount;
+        if (abandonedCount <= 2)
+        {
+            EXPECT_FALSE(connection->isBroken()) << "墓碑数没有超过上限，第 " << abandonedCount << " 条不该收口连接";
+        }
     }
 
     EXPECT_TRUE(connection->isBroken()) << "放弃第三条流后连接没有被收口";

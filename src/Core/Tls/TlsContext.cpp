@@ -175,8 +175,8 @@ namespace AsynGyanis::Core
                 return SSL_TLSEXT_ERR_NOACK;
             }
 
-            // OpenSSL 3.x 的装订判定只看本 SSL 上的 OCSP_RESPONSE 对象栈（resp_ex）：旧的裸字节
-            // 接口不再驱动它，因此这里把 DER 解析成对象再放进去；解析失败按「无响应」处理
+            // 握手读的是本 SSL 上的 OCSP_RESPONSE 对象栈（resp_ex），不是 DER 字节本身，
+            // 所以这里把 DER 解析成对象再装进去；解析失败按「无响应」处理
             const unsigned char *cursor   = reinterpret_cast<const unsigned char *>(snapshot->data());
             OCSP_RESPONSE       *response = d2i_OCSP_RESPONSE(nullptr, &cursor, static_cast<long>(snapshot->size()));
             if (response == nullptr)

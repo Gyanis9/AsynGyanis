@@ -198,6 +198,8 @@ namespace AsynGyanis::Net
          * @param isEndStream 对端在这段之后收尾
          * @note 除 DATA 载荷之外的字节在这里就地归还接收额度：那部分是帧头或被丢弃的帧，
          *       本端确实消费掉了。DATA 载荷由 onBodyBytes 的接收方决定何时归还
+         * @note 回调里不得重入 consumeStreamData：派发守卫只记一条流号，重入会覆盖它，
+         *       延迟回收所依赖的「当前派发流仍是这条」假设随之失效
          */
         void consumeStreamData(std::int64_t streamId, std::span<const std::uint8_t> data, bool isEndStream);
 
