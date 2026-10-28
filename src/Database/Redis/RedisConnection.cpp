@@ -387,6 +387,20 @@ namespace AsynGyanis::Database
             setContextError(context, REDIS_ERR_IO, message);
         }
 
+        /// 握手后核装订：只在核链的档位调用；未装订放行，坏响应把原因写进 error 并报失败
+        bool verifyStapledOcspOrRecord(SSL *const ssl, const DatabaseTlsPolicy::Mode mode, DatabaseConnection::ErrorRecord &error)
+        {
+            try
+            {
+                Core::verifyStapledOcspResponse(ssl);
+                return true;
+            } catch (const Base::Exception &failure)
+            {
+                error = "Redis 链路 TLS 装订校验失败（档位 " + std::string(databaseTlsModeName(mode)) + "）：" + failure.what();
+                return false;
+            }
+        }
+
         /// 读钩子：契约见 hiredis 的 redisContextFuncs（>0 字节数；0=可重试；<0=不可恢复且错误已写进上下文）
         ssize_t redisTlsRead(redisContext *context, char *buffer, const size_t bufferCapacity) noexcept
         {
@@ -1180,21 +1194,12 @@ namespace AsynGyanis::Database
             return false;
         }
 
-        // 只有核链的两档（VerifyCa / VerifyIdentity）校验装订：握手里验过链，响应的签名与
-        // CertID 才有链可对。Required 与 Preferred 用 SSL_VERIFY_NONE 握手，只保证加密，
-        // 对端装了响应也一概忽略。未装订时校验函数直接返回，不改变原有连接面；收到坏响应
-        // 则在登记会话之前拒掉，绝不让一条装订不合格的链路进入命令阶段
-        if (isChainVerified)
+        // 只有核链的两档（VerifyCa / VerifyIdentity）校验装订：Required 与 Preferred 用
+        // SSL_VERIFY_NONE 握手，只保证加密，对端装了响应也一概忽略
+        if (isChainVerified && !verifyStapledOcspOrRecord(ssl, mode, m_lastError))
         {
-            try
-            {
-                Core::verifyStapledOcspResponse(ssl);
-            } catch (const Base::Exception &failure)
-            {
-                m_lastError = "Redis 链路 TLS 装订校验失败（档位 " + std::string(databaseTlsModeName(mode)) + "）：" + failure.what();
-                SSL_free(ssl);
-                return false;
-            }
+            SSL_free(ssl);
+            return false;
         }
 
         // 换钩子：会话挂到 privctx，读/写/关闭三处此后全走 TLS。redisFree 会按
