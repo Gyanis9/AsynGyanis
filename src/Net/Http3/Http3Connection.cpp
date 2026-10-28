@@ -929,12 +929,14 @@ namespace AsynGyanis::Net
         // 判定失败那一路由 rejectRequestHead 负责取消这条流在解码侧的账（连挂起的段一起摘），
         // 循环条件随即退出，这里只负责把「还压着段」这个事实记回流状态
         state.isFieldSectionBlocked = m_qpackDecoder->hasBlockedFieldSection(static_cast<std::uint64_t>(streamId));
-        // 对端在指令到达之前就已 END_STREAM：那一刀的收尾当时被推迟，补在这里。本函数最后一次用到
-        // state 就是这一句——收尾判定会把两侧都收完的流从表里摘掉，之后再碰它就是踩已释放的对象
+        // 对端在指令到达之前就已 END_STREAM：那一刀的收尾当时被推迟，补在这里。收尾判定会把两侧都
+        // 收完的流从表里摘掉，之后再碰 state 就是踩已释放的对象。收尾派发的回调里仍可能放弃这条流，
+        // 所以随后按流号补一次墓碑回收；pruneAbandonedStream 只查表，不再碰 state
         if (state.isPeerFinished && !state.isFieldSectionBlocked)
         {
             finishRequestStreamIfEnded(streamId, state);
         }
+        pruneAbandonedStream(streamId);
     }
 
     void Http3Connection::finishRequestStreamIfEnded(const std::int64_t streamId, StreamState &state)

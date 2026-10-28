@@ -188,6 +188,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 最近一次 TLS 告警码
+         * @details 除 OpenSSL 回调报上来的对端告警外，本端自己的握手后校验失败也会在这里补一个本地
+         *          选择的告警码（当前是装订校验失败补的 bad_certificate_status_response），供上层按
+         *          RFC 9001 §4.8 映射成 CRYPTO_ERROR
          * @return 有告警时返回其字节值，否则为空；连接收口的原因文案可以带上它
          */
         [[nodiscard]] std::optional<std::uint8_t> alert() const noexcept;

@@ -137,7 +137,7 @@ namespace AsynGyanis::Net
             std::size_t maximumFieldSectionSizeByteCount{64U * 1024U}; ///< 本端愿收的最大头段字节数（RFC 9114 §4.2.2）
             std::size_t maximumFrameByteCount{8U * 1024U * 1024U};     ///< 单个帧能缓冲的上限，见 @warning
             bool        isExtendedConnectEnabled{true};                ///< 是否支持 RFC 9220 的扩展 CONNECT
-            std::size_t maximumRetainedAbandonedStreamCount{4096};     ///< 本地已放弃入站流的墓碑上限；超过按 H3_EXCESSIVE_LOAD 收口连接
+            std::size_t maximumRetainedAbandonedStreamCount{4096};     ///< 本地已放弃入站流的墓碑上限；超过按 H3_EXCESSIVE_LOAD 收口连接，0 表示第一条墓碑就收口（不是不限）
         };
 
         /**

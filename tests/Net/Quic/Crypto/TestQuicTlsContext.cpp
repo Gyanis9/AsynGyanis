@@ -318,6 +318,8 @@ namespace AsynGyanis::Net
 
         EXPECT_FALSE(client.isHandshakeCompleted()) << "吊销装订被当成了有效握手";
         EXPECT_NE(client.failureReason().find("OCSP"), std::string::npos) << client.failureReason();
+        EXPECT_EQ(client.alert(), std::optional<std::uint8_t>{SSL_AD_BAD_CERTIFICATE_STATUS_RESPONSE})
+                << "吊销装订要补一个本地告警码，供连接层按 RFC 9001 §4.8 映射成 CRYPTO_ERROR";
     }
 
     /**
