@@ -2358,7 +2358,7 @@ namespace AsynGyanis::Net
     }
 
     /**
-     * @brief 钉住：尾部头块的字段随那条 END_STREAM 收口信号一起交出，content-length 除外（§8.1）
+     * @brief 钉住：尾部头块的字段随那条 END_STREAM 收口信号一起交出（§8.1）
      * @details 尾部头块必须自带 END_STREAM（§8.1），所以「正文收齐」与「尾部字段到齐」是同一件事，
      *          本层不为它另开一条事件通道。收口信号本身仍是零长的：上层只按 endStream 判定收齐，
      *          少了它，以尾部头块收尾的请求永远进不了路由。
@@ -2371,8 +2371,7 @@ namespace AsynGyanis::Net
         static_cast<void>(connection.takeRequests());
 
         // 合法的尾部头块：字段落到收口信号上，流按 END_STREAM 半关
-        EXPECT_EQ(feed(connection, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U,
-                                             hpackLiteralField("x-checksum", "42") + hpackLiteralField("content-length", "999"))),
+        EXPECT_EQ(feed(connection, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, hpackLiteralField("x-checksum", "42"))),
                   Http2ConnectionFeedStatus::NeedMore);
         EXPECT_FALSE(connection.hasFailed()) << connection.errorMessage();
         EXPECT_TRUE(connection.takeRequests().empty()) << "尾部头块不是新请求";
@@ -2382,8 +2381,8 @@ namespace AsynGyanis::Net
         EXPECT_TRUE(trailerData[0].data.empty()) << "交出的只有收尾信号与尾部字段，正文一个字节都不补";
         EXPECT_TRUE(trailerData[0].endStream);
         EXPECT_EQ(trailerData[0].flowControlByteCount, 0U);
-        // 与 HttpParser 同一张过滤表：定界字段不进 trailer 档（连接特定字段根本到不了这里，前一步就是流错误）
-        ASSERT_EQ(trailerData[0].trailerFields.size(), 1U) << "尾部字段没交出来，或多交了定界字段";
+        // 定界与路由字段在前一步就是流错误，能走到交付路径的字段逐一按值交出
+        ASSERT_EQ(trailerData[0].trailerFields.size(), 1U) << "尾部字段没交出来";
         EXPECT_EQ(trailerData[0].trailerFields[0].name, "x-checksum");
         EXPECT_EQ(trailerData[0].trailerFields[0].value, "42");
         Http2StreamState streamState{};
@@ -2398,6 +2397,28 @@ namespace AsynGyanis::Net
         static_cast<void>(withPseudo.takeRequests());
         EXPECT_EQ(feed(withPseudo, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, hpackIndexedField(8))), Http2ConnectionFeedStatus::NeedMore);
         EXPECT_NE(expectStreamRejected(withPseudo, 1U).find("伪头"), std::string::npos);
+    }
+
+    /**
+     * @brief 钉住：尾部头块里的路由与定界字段按流错误拒绝，收口信号也不交出
+     * @details RFC 9110 §6.5.1 要求 content-length 与 host 在收到正文之前就能参与处理，不得作为
+     *          trailer 发送。按 RFC 9113 §8.1.1 判成流错误，连接继续服务其它流；坏尾段不能把
+     *          END_STREAM 收口信号交给上层，否则这条流会带着一份被截断的语义进路由。
+     */
+    TEST(Http2Connection, RejectsRoutingAndFramingFieldsInTrailerBlock)
+    {
+        for (const std::string_view field: {std::string_view{"host"}, std::string_view{"content-length"}})
+        {
+            Http2Connection connection;
+            completeHandshake(connection);
+            ASSERT_EQ(feed(connection, makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 1U, makePostRequestBlock())), Http2ConnectionFeedStatus::NeedMore);
+            static_cast<void>(connection.takeRequests());
+
+            const std::string trailerBlock = hpackLiteralField(field, "999");
+            EXPECT_EQ(feed(connection, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, trailerBlock)), Http2ConnectionFeedStatus::NeedMore);
+            EXPECT_NE(expectStreamRejected(connection, 1U).find(std::string(field)), std::string::npos);
+            EXPECT_TRUE(connection.takeReceivedData().empty()) << "坏尾段仍把收尾信号交给了上层";
+        }
     }
 
     /**

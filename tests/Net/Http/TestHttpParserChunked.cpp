@@ -3,7 +3,8 @@
 //      大写十六进制、终止块后直接收尾；跨报文不串尾部字段；
 //   二. 增量语义：逐字节喂入与一次喂入等价、任意前缀都不提前判完成；
 //   三. 拒绝面：Content-Length 与 Transfer-Encoding 并存、非 chunked 编码、块大小非法、
-//       块大小行与块数据后缺 CRLF、trailer 行畸形、单块大小与解码后总长超上限。
+//       块大小行与块数据后缺 CRLF、trailer 行畸形、trailer 里的定界或路由字段、
+//       单块大小与解码后总长超上限。
 // HttpParser 的上限常量是私有成员，测试侧按同一口径复述一份数值。
 
 #include "Net/Http/Message/HttpParser.h"
@@ -165,25 +166,26 @@ namespace AsynGyanis::Net
     }
 
     /**
-     * @brief 尾部里的定界字段与连接级字段一概不交付，其余原样上交
+     * @brief 尾部里的定界字段、路由字段与连接级字段一律判错，其余照常交付
      *
-     * @details RFC 9110 §6.5.1 禁止尾部带这几个字段，但收端仍要自己守住：交付出去的
-     *          「Content-Length: 999」会被下游当成正文长度读走。X- 前缀那条是对照组，
-     *          少了它整张过滤器可以全删而用例照绿。
+     * @details RFC 9110 §6.5.1 要求这类字段在收到正文之前就能参与处理，不得作为 trailer 发送。
+     *          收端若照单全收，「Content-Length: 999」就会让同一条报文多出第二个长度解释。
+     *          X- 前缀那条是对照组：拒绝面只覆盖这几类字段，普通尾部字段照常交给上层。
      */
-    TEST(HttpParserChunked, ExcludesFramingAndConnectionFieldsFromTrailerStore)
+    TEST(HttpParserChunked, RejectsFramingAndRoutingFieldsInTrailer)
     {
-        const std::string message = makeChunkedMessage("5\r\nhello\r\n0\r\nContent-Length: 999\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n"
-                                                       "Keep-Alive: timeout=5\r\nProxy-Connection: keep-alive\r\nUpgrade: websocket\r\nX-Checksum: abc\r\n\r\n");
+        for (const std::string_view forbidden: {"Content-Length: 999\r\n", "Host: other.example\r\n", "Connection: close\r\n"})
+        {
+            const std::string message = makeChunkedMessage("5\r\nhello\r\n0\r\n" + std::string(forbidden) + "X-Checksum: abc\r\n\r\n");
+            HttpParser        parser;
+            EXPECT_EQ(parser.parse(message.data(), message.size()), ParseStatus::Error) << "尾部字段没有被拒：" << forbidden;
+            EXPECT_NE(parser.errorMessage().find("RFC 9110"), std::string::npos) << parser.errorMessage();
+        }
 
-        HttpParser parser;
-        ASSERT_EQ(parser.parse(message.data(), message.size()), ParseStatus::Done);
-        EXPECT_EQ(parser.request().body(), "hello");
-
-        // 头部里也没有它们：解析器没有把尾部改写成头部，请求头部仍是请求头部块里那一份
-        EXPECT_FALSE(parser.request().getHeader("content-length").has_value());
-        EXPECT_FALSE(parser.request().getHeader("connection").has_value());
-
+        // 正向对照：非定界/路由字段照常交付
+        const std::string allowed = makeChunkedMessage("5\r\nhello\r\n0\r\nX-Checksum: abc\r\n\r\n");
+        HttpParser        parser;
+        ASSERT_EQ(parser.parse(allowed.data(), allowed.size()), ParseStatus::Done);
         EXPECT_EQ(collectTrailerFields(parser.request()), (std::vector<std::string>{"x-checksum=abc"}));
     }
 

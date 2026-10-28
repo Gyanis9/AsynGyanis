@@ -736,14 +736,16 @@ namespace AsynGyanis::Net
             return false;
         }
 
-        // 只有「不定义报文边界、也不是连接级」的字段才交给上层。RFC 9110 §6.5.1 本就禁止尾部
-        // 带这几个字段，但禁归禁，收端仍要自己守住：trailer 里的 content-length / transfer-encoding
-        // 一旦被读成头部，同一份报文就有了两个长度解释（请求走私面）。名字先折小写再比对，
+        // 定界与路由字段不得作为尾部字段：RFC 9110 §6.5.1 要求它们在收到正文之前就能参与处理。
+        // 收下「Content-Length: 999」等于让同一条报文多出第二个长度解释，因此整条报文判错，
+        // 而不是静默丢弃；连接级字段也只能作用于单条连接，同样不属于尾部。名字先折小写再比对，
         // 因为对端写「Content-Length」与「content-length」是同一个字段
         std::string normalizedName = HttpHeaderFieldStore::toCanonicalHeaderName(trailerName);
-        if (normalizedName == "content-length" || isConnectionSpecificHeaderName(normalizedName))
+        if (normalizedName == "content-length" || normalizedName == "host" || isConnectionSpecificHeaderName(normalizedName))
         {
-            return true;
+            failMalformed("HTTP 报文解析失败：尾部头块里出现定界或路由字段「" + normalizedName +
+                          "」：RFC 9110 §6.5.1 要求这类字段在收到正文之前就能参与处理，不得作为 trailer 发送");
+            return false;
         }
 
         m_trailerFields.emplace_back(std::move(normalizedName), std::string(trailerValue));

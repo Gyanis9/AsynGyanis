@@ -960,16 +960,13 @@ namespace AsynGyanis::Net
             // 永远不路由
             if (endStream)
             {
-                // 只有 content-length 被摘掉：连接特定字段在上一步就是流错误，而 content-length 与
-                // 已给出的正文长度并存时，下游按哪一份解释正文边界会因实现而异——与 HttpParser 的
-                // trailer 段同一张表
+                // 定界与路由字段在 acceptTrailerHeaderFields 里已是流错误，能走到这里的字段全部按值交出；
+                // 要活到下次解码之后，所以逐条拷贝（解码器复用同一块缓冲与动态表）
                 std::vector<HpackHeaderField> deliverableTrailers;
+                deliverableTrailers.reserve(headerFields.size());
                 for (const HpackHeaderFieldView &field: headerFields)
                 {
-                    if (field.name != "content-length")
-                    {
-                        deliverableTrailers.push_back(HpackHeaderField{std::string(field.name), std::string(field.value)}); // 要活到下次解码之后：按值拷出
-                    }
+                    deliverableTrailers.push_back(HpackHeaderField{std::string(field.name), std::string(field.value)});
                 }
 
                 noteRemoteEndStream(*stream);
@@ -1415,6 +1412,12 @@ namespace AsynGyanis::Net
             if (isConnectionSpecificHeaderName(field.name))
             {
                 writeError(errorText, std::format("尾部头块里出现连接特定头 \"{}\"：RFC 9113 §8.2.2 禁止这类头部出现在 HTTP/2 报文里", Base::escapeForLog(field.name)));
+                return false;
+            }
+            if (field.name == "content-length" || field.name == "host")
+            {
+                writeError(errorText, std::format("尾部头块里出现定界或路由字段 \"{}\"：RFC 9110 §6.5.1 要求这类字段在收到正文之前就能参与处理，不得作为 trailer 发送",
+                                                  Base::escapeForLog(field.name)));
                 return false;
             }
             if (field.name == "te" && !teValueIsTrailers(field.value))
