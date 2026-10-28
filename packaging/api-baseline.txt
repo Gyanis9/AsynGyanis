@@ -2,7 +2,7 @@
 # 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。
 # 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。
 # version=1.0.0
-# headers=311 entries=9229
+# headers=311 entries=9232
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64Decode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64UrlDecode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::string base64Encode(std::string_view bytes)
@@ -6840,6 +6840,7 @@ src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] Core::TlsPeerIdentityPtr peer
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] QuicTlsProgress drive()
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] bool isHandshakeCompleted() const noexcept
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] const QuicPacketKeys *keys(QuicEncryptionLevel level, QuicKeyDirection direction) const noexcept
+src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] const std::string &failureReason() const noexcept
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] static QuicTlsContext *self(void *argument) noexcept
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] static const OSSL_DISPATCH *dispatchTable() noexcept
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] static std::size_t keySlot(QuicEncryptionLevel level, QuicKeyDirection direction) noexcept
@@ -6849,6 +6850,7 @@ src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] std::optional<std::uint8_t> a
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] std::span<const std::uint8_t> peerTransportParameters() const noexcept
 src/Net/Quic/Crypto/QuicTlsContext.h	[[nodiscard]] std::string_view selectedApplicationProtocol() const noexcept
 src/Net/Quic/Crypto/QuicTlsContext.h	bool m_handshakeCompleted
+src/Net/Quic/Crypto/QuicTlsContext.h	bool m_isServerSide
 src/Net/Quic/Crypto/QuicTlsContext.h	class ASYN_NET_API QuicTlsContext
 src/Net/Quic/Crypto/QuicTlsContext.h	enum class QuicEncryptionLevel
 src/Net/Quic/Crypto/QuicTlsContext.h	enum class QuicKeyDirection
@@ -6868,6 +6870,7 @@ src/Net/Quic/Crypto/QuicTlsContext.h	std::deque<QuicTlsRecord> m_outboundRecords
 src/Net/Quic/Crypto/QuicTlsContext.h	std::optional<QuicCipherSuite> m_cipherSuite
 src/Net/Quic/Crypto/QuicTlsContext.h	std::optional<std::uint8_t> m_alert
 src/Net/Quic/Crypto/QuicTlsContext.h	std::string hostName
+src/Net/Quic/Crypto/QuicTlsContext.h	std::string m_failureReason
 src/Net/Quic/Crypto/QuicTlsContext.h	std::vector<std::string> applicationProtocolIdentifiers
 src/Net/Quic/Crypto/QuicTlsContext.h	std::vector<std::uint8_t> data
 src/Net/Quic/Crypto/QuicTlsContext.h	std::vector<std::uint8_t> m_localTransportParameters

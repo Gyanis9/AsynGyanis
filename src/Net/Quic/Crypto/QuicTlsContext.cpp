@@ -3,6 +3,7 @@
 #include "Base/Exception/Exception.h"
 #include "Base/Exception/InvalidArgumentException.h"
 #include "Core/Tls/TlsPeerIdentitySupport.h"
+#include "Core/Tls/TlsVerification.h"
 #include "Net/Quic/Crypto/QuicKeySchedule.h"
 #include "Net/Quic/QuicOpenSslError.h"
 
@@ -137,6 +138,7 @@ namespace AsynGyanis::Net
     QuicTlsContext::QuicTlsContext(SSL_CTX &tlsContext, const bool isServerSide, const std::span<const std::uint8_t> localTransportParameters,
                                    const QuicClientTlsSettings *clientSettings)
     {
+        m_isServerSide = isServerSide;
         // 全程用局部指针，成功到底才交给成员：任何一步抛出去都不存在「构造失败但析构又来放一次」的会话
         SSL *const session = SSL_new(&tlsContext);
         if (session == nullptr)
@@ -214,6 +216,19 @@ namespace AsynGyanis::Net
             const int handshakeResult = SSL_do_handshake(m_session);
             if (handshakeResult == 1)
             {
+                // 客户端校验对端装订的 OCSP 响应：坏响应要在这里拒掉，不能先标记握手完成再补查。
+                // 未装订时校验函数直接返回，服务端不提供 OCSP 的既有行为不变
+                if (!m_isServerSide)
+                {
+                    try
+                    {
+                        Core::verifyStapledOcspResponse(m_session);
+                    } catch (const Base::Exception &failure)
+                    {
+                        m_failureReason = failure.what();
+                        return QuicTlsProgress::Failed;
+                    }
+                }
                 // 走到这里六个回调都已跑完，各级别各方向的密钥槽必然就位，标记可以放心地最后置上
                 m_handshakeCompleted = true;
             } else
@@ -293,6 +308,11 @@ namespace AsynGyanis::Net
     std::optional<std::uint8_t> QuicTlsContext::alert() const noexcept
     {
         return m_alert;
+    }
+
+    const std::string &QuicTlsContext::failureReason() const noexcept
+    {
+        return m_failureReason;
     }
 
     void QuicTlsContext::appendOutbound(const QuicEncryptionLevel level, const std::span<const std::uint8_t> data)

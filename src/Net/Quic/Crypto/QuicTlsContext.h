@@ -192,6 +192,14 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] std::optional<std::uint8_t> alert() const noexcept;
 
+        /**
+         * @brief 最近一次握手失败的原因
+         * @details 客户端在握手完成后校验对端装订的 OCSP 响应失败时写入，其余失败路径保持为空；
+         *          上层据此写连接关闭原因，不必再从告警码反推
+         * @return const std::string & 失败原因；没有失败时为空串
+         */
+        [[nodiscard]] const std::string &failureReason() const noexcept;
+
     private:
         /// 密钥槽位总数：四个级别 × 两个方向
         static constexpr std::size_t kKeySlotCount = 8;
@@ -242,5 +250,7 @@ namespace AsynGyanis::Net
         std::optional<QuicCipherSuite>                           m_cipherSuite{};                                   ///< 已协商出的套件
         QuicEncryptionLevel                                      m_transmissionLevel{QuicEncryptionLevel::Initial}; ///< 下一条产出记录属于哪个级别
         bool                                                     m_handshakeCompleted{false};                       ///< 握手完成标记，最后发布
+        bool                                                     m_isServerSide{false};                             ///< 构造时记下的角色：只有客户端校验装订的 OCSP 响应
+        std::string                                              m_failureReason{};                                 ///< 最近一次握手失败的原因；为空表示没有
     };
 } // namespace AsynGyanis::Net

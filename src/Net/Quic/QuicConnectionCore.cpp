@@ -1229,7 +1229,11 @@ namespace AsynGyanis::Net
             adoptTlsRecords();
             if (progress == QuicTlsProgress::Failed)
             {
-                if (const std::optional<std::uint8_t> alert = m_tls->alert(); alert.has_value())
+                if (const std::string &failureReason = m_tls->failureReason(); !failureReason.empty())
+                {
+                    // 客户端本地判据（如装订校验）留下的原因没有告警码可映射，按通用协议错误收口
+                    beginClose(kQuicProtocolViolation, failureReason, now);
+                } else if (const std::optional<std::uint8_t> alert = m_tls->alert(); alert.has_value())
                 {
                     beginClose(kQuicCryptoErrorBase + *alert, "TLS 握手失败，错误码是 RFC 9001 §4.8 映射出的 CRYPTO_ERROR", now);
                 } else

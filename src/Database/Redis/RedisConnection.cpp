@@ -1,6 +1,7 @@
 #include "Database/Redis/RedisConnection.h"
 #include "Database/Redis/RedisConnectionSupport.h"
 
+#include "Base/Exception/Exception.h"
 #include "Base/Log/LogMacros.h"
 #include "Database/Common/ErrorText.h"
 #include "Database/Common/TemporalText.h"
@@ -53,6 +54,7 @@
 #include "Core/Socket/InetAddress.h"
 #include "Core/Tls/TlsContext.h"
 #include "Core/Tls/TlsPolicy.h"
+#include "Core/Tls/TlsVerification.h"
 
 #include <algorithm>
 #include <charconv>
@@ -1174,6 +1176,18 @@ namespace AsynGyanis::Database
                 std::snprintf(sslDetail, sizeof(sslDetail), "系统调用错误：%.120s", syscallDetail);
             }
             m_lastError = "Redis 链路 TLS 握手失败（档位 " + std::string(databaseTlsModeName(mode)) + "）：" + sslDetail;
+            SSL_free(ssl);
+            return false;
+        }
+
+        // 握手成功后校验对端装订的 OCSP 响应：未装订时校验函数直接返回，不改变原有连接面；
+        // 收到坏响应则在登记会话之前拒掉，绝不让一条降级的 TLS 链路进入命令阶段
+        try
+        {
+            Core::verifyStapledOcspResponse(ssl);
+        } catch (const Base::Exception &failure)
+        {
+            m_lastError = "Redis 链路 TLS 装订校验失败（档位 " + std::string(databaseTlsModeName(mode)) + "）：" + failure.what();
             SSL_free(ssl);
             return false;
         }
