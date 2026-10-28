@@ -7,6 +7,9 @@
 // - StartRejectsNonPositiveRefreshRequestSlice（非正分片会让轮换忙等，启动即抛）
 // - NumericKidTypesDoNotThrowFromVerify（JWKS 与令牌头的 kid 都是数字：读取口不抛，按无 kid 处理）
 // - DestroyingProviderWithSuspendedCoroutineIsSafe（挂起中选择析构——ASan 下无 UAF 即判据）
+// - RejectsNegativeMaximumKeySetAge（负上限启动即抛，不留到后台循环里发作）
+// - ZeroMaximumKeySetAgeNeverExpires（上限为 0 表示不设限：久等之后仍可验签）
+// - SuccessfulRefreshResetsSnapshotAge（刷新成功就前移快照时刻，不因周期本身被判陈旧）
 // 另有 RejectsStaleKeySetAfterMaximumAge 覆盖陈旧上限：快照超过上限即拒绝验签，快照本身不丢。
 
 #include "Net/Http/Auth/JwksKeyProvider.h"
@@ -424,12 +427,14 @@ namespace AsynGyanis::Net
         auto            provider = JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl             = "http://127.0.0.1:" + std::to_string(server.port()) + "/jwks",
                                                                                        .refreshInterval     = std::chrono::seconds{60},
                                                                                        .refreshRequestSlice = std::chrono::milliseconds{50},
-                                                                                       .maximumKeySetAge    = std::chrono::milliseconds{100}});
+                                                                                       .maximumKeySetAge    = std::chrono::milliseconds{500}});
 
         bool cacheReady = false;
         runControlTask(loop, waitUntilAndStop(loop, [&provider] { return provider->cachedKeyCount() > 0; }, cacheReady));
         ASSERT_TRUE(cacheReady) << "首次拉取没有在期限内完成，lastError=" << provider->lastError();
 
+        // 上限 500ms 给首验留足 500ms 余量：首验紧跟首拉完成，抖动或负载再大也不该在这里翻车。
+        // 随后等 1200ms，快照超出上限 700ms，陈旧判定不再靠一两百毫秒的窄窗
         const std::string    token = makeToken("k1", signingKey.get(), kNowSeconds + 3600);
         JwtClaimExpectations expectations;
         expectations.issuer     = "https://issuer.example";
@@ -437,7 +442,7 @@ namespace AsynGyanis::Net
         const auto freshOutcome = provider->verify(token, expectations, TimePoint{std::chrono::seconds{kNowSeconds}});
         EXPECT_FALSE(freshOutcome.has_value()) << *freshOutcome;
 
-        std::this_thread::sleep_for(std::chrono::milliseconds{160});
+        std::this_thread::sleep_for(std::chrono::milliseconds{1200});
         const auto staleOutcome = provider->verify(token, expectations, TimePoint{std::chrono::seconds{kNowSeconds}});
         ASSERT_HAS_VALUE(staleOutcome);
         EXPECT_NE(staleOutcome->find("陈旧"), std::string::npos) << *staleOutcome;
@@ -483,6 +488,70 @@ namespace AsynGyanis::Net
 
         const std::string rotatedToken = makeToken("k2", signingKey.get(), kNowSeconds + 3600);
         runControlTask(loop, malformedKeyScenario(loop, provider, server, modulusExponent, rotatedToken));
+    }
+
+    TEST(JwksKeyProviderTest, RejectsNegativeMaximumKeySetAge)
+    {
+        Core::EventLoop loop;
+        EXPECT_THROW(
+                {
+                    const auto provider =
+                            JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl = "http://127.0.0.1:1/jwks", .maximumKeySetAge = std::chrono::milliseconds{-1}});
+                },
+                Base::InvalidArgumentException);
+    }
+
+    TEST(JwksKeyProviderTest, ZeroMaximumKeySetAgeNeverExpires)
+    {
+        const std::shared_ptr<EVP_PKEY> signingKey = generateRsaKeyPair();
+        ASSERT_NE(signingKey, nullptr);
+        const auto     modulusExponent = exportModulusExponent(signingKey.get());
+        MiniJwksServer server;
+        server.setBody(jwksDocument("k1", modulusExponent));
+        ASSERT_TRUE(server.start());
+
+        Core::EventLoop loop;
+        auto            provider   = JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl             = "http://127.0.0.1:" + std::to_string(server.port()) + "/jwks",
+                                                                                         .refreshInterval     = std::chrono::seconds{60},
+                                                                                         .refreshRequestSlice = std::chrono::milliseconds{50},
+                                                                                         .maximumKeySetAge    = std::chrono::milliseconds{0}});
+        bool            cacheReady = false;
+        runControlTask(loop, waitUntilAndStop(loop, [&provider] { return provider->cachedKeyCount() > 0; }, cacheReady));
+        ASSERT_TRUE(cacheReady) << provider->lastError();
+
+        std::this_thread::sleep_for(std::chrono::milliseconds{200});
+        const std::string    token = makeToken("k1", signingKey.get(), kNowSeconds + 3600);
+        JwtClaimExpectations expectations;
+        expectations.issuer   = "https://issuer.example";
+        expectations.audience = "https://api.example";
+        EXPECT_FALSE(provider->verify(token, expectations, TimePoint{std::chrono::seconds{kNowSeconds}}).has_value()) << "maximumKeySetAge=0 仍把快照判成陈旧";
+    }
+
+    TEST(JwksKeyProviderTest, SuccessfulRefreshResetsSnapshotAge)
+    {
+        const std::shared_ptr<EVP_PKEY> signingKey = generateRsaKeyPair();
+        ASSERT_NE(signingKey, nullptr);
+        const auto     modulusExponent = exportModulusExponent(signingKey.get());
+        MiniJwksServer server;
+        server.setBody(jwksDocument("k1", modulusExponent));
+        ASSERT_TRUE(server.start());
+
+        Core::EventLoop loop;
+        // 周期只能取整秒（refreshInterval 的类型是 std::chrono::seconds）：1 秒远大于 200ms 上限，
+        // 第二次拉取成功时首次快照早已过期——若成功路径没有前移 fetchedAt，下面的验签仍会被判陈旧
+        auto provider  = JwksKeyProvider::start(loop, JwksKeyProviderOptions{.jwksUrl             = "http://127.0.0.1:" + std::to_string(server.port()) + "/jwks",
+                                                                             .refreshInterval     = std::chrono::seconds{1},
+                                                                             .refreshRequestSlice = std::chrono::milliseconds{50},
+                                                                             .maximumKeySetAge    = std::chrono::milliseconds{200}});
+        bool refreshed = false;
+        runControlTask(loop, waitUntilAndStop(loop, [&server] { return server.requestCount() >= 2; }, refreshed));
+        ASSERT_TRUE(refreshed) << "后台没有完成第二次拉取，lastError=" << provider->lastError();
+
+        const std::string    token = makeToken("k1", signingKey.get(), kNowSeconds + 3600);
+        JwtClaimExpectations expectations;
+        expectations.issuer   = "https://issuer.example";
+        expectations.audience = "https://api.example";
+        EXPECT_FALSE(provider->verify(token, expectations, TimePoint{std::chrono::seconds{kNowSeconds}}).has_value()) << "刷新成功后 fetchedAt 没有更新，快照被误判成陈旧";
     }
 
     TEST(JwksKeyProviderTest, UnreachableEndpointReportsFailureAndRefusesBeforeFirstFetch)
