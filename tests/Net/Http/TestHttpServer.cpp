@@ -121,17 +121,30 @@ namespace AsynGyanis::Net
             }
 
             /**
-             * @brief 在静态根目录里建一条指向根外探针文件的符号链接
-             * @details 建不出链（平台不支持、Windows 没开开发者模式或没提权、文件系统不给）时返回 false，
-             *          由用例自己决定 SKIP——判据不把「链建不出来」与「链被拦下」混成同一种绿
+             * @brief 在静态根目录里建一条指向根外探针文件的链接，返回请求路径
+             * @details 先试文件符号链接；Windows 没开开发者模式或没提权时改试目录连接点
+             *          （mklink /J，普通用户可用），连接点指向基目录，请求路径再经它取根外文件。
+             *          两种链接都代表「根内的名字最终落到根外」，包含判定必须同样拦下。
              * @param linkName 链接文件名（落在静态根目录之内）
-             * @return true 链接已建成
+             * @return std::optional<std::string> 能触发越界检查的请求路径；两种链接都建不出来时为空
              */
-            [[nodiscard]] bool createSymlinkToLeakFile(const std::string &linkName) const
+            [[nodiscard]] std::optional<std::string> createEscapeLink(const std::string &linkName) const
             {
                 std::error_code error;
                 std::filesystem::create_symlink(m_baseDirectory / "leak.txt", m_staticRoot / linkName, error);
-                return !error;
+                if (!error)
+                {
+                    return "/" + linkName;
+                }
+#if ASYN_PLATFORM_WIN32
+                const std::filesystem::path junction = m_staticRoot / (linkName + "-dir");
+                const std::string           command  = "mklink /J \"" + junction.string() + "\" \"" + m_baseDirectory.string() + "\" > nul 2>&1";
+                if (std::system(command.c_str()) == 0 && std::filesystem::is_directory(junction, error))
+                {
+                    return "/" + junction.filename().string() + "/leak.txt";
+                }
+#endif
+                return std::nullopt;
             }
 
             /// 目录是否真的建起来了（建不起来时用例应当立即失败，而不是把「404」误读成「拦截成功」）
@@ -560,19 +573,20 @@ namespace AsynGyanis::Net
         TemporaryStaticTree tree("StaticDirSymlink");
         ASSERT_TRUE(tree.isReady());
 
-        // 根之外的探针文件的符号链接：路径文本里没有任何「花样」，清洗一步看不出来；
-        // 让它现形的是归一化之后的包含判定——weakly_canonical 会跟随符号链接，
+        // 根之外的探针文件经链接进到根内：路径文本里没有任何「花样」，清洗一步看不出来；
+        // 让它现形的是归一化之后的包含判定——weakly_canonical 会跟随符号链接与目录连接点，
         // 链到根外的文件因此落进「相对路径以 .. 开头」的那一支
-        if (!tree.createSymlinkToLeakFile("escape.txt"))
+        const std::optional<std::string> escapePath = tree.createEscapeLink("escape.txt");
+        if (!escapePath.has_value())
         {
-            GTEST_SKIP() << "本平台或当前权限不允许创建符号链接（Windows 需开发者模式或提权），这条判据在本档没有鉴别力";
+            GTEST_SKIP() << "本平台既不允许建符号链接，也建不出目录连接点";
         }
 
         server.staticFileDir(tree.staticRootText());
 
-        const HttpResponse response = serveRequest(server, HttpMethod::GET, "/escape.txt");
-        EXPECT_EQ(response.status(), 403) << "指向根外的符号链接没有被包含判定拦下";
-        EXPECT_EQ(response.body().find(kLeakedFileContent), std::string_view::npos) << "符号链接把根目录之外的内容送出服务器了";
+        const HttpResponse response = serveRequest(server, HttpMethod::GET, *escapePath);
+        EXPECT_EQ(response.status(), 403) << "指向根外的链接没有被包含判定拦下";
+        EXPECT_EQ(response.body().find(kLeakedFileContent), std::string_view::npos) << "链接把根目录之外的内容送出服务器了";
     }
 
     TEST(HttpServer, BlocksWindowsAndAbsoluteFormPathsWith403)

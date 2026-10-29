@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -484,8 +485,20 @@ namespace AsynGyanis::Net
         std::filesystem::create_symlink(outside, tree.directory() / "app.js.br", linkError);
         if (linkError)
         {
+#if ASYN_PLATFORM_WIN32
+            // 文件符号链接要提权或开发者模式：改用目录连接点，候选同样不是普通文件，
+            // 服务端必须回落到明文主文件
+            std::filesystem::remove(tree.directory() / "app.js.br", linkError);
+            const std::string command = "mklink /J \"" + (tree.directory() / "app.js.br").string() + "\" \"" + outside.parent_path().string() + "\" > nul 2>&1";
+            if (std::system(command.c_str()) != 0 || !std::filesystem::is_directory(tree.directory() / "app.js.br", linkError))
+            {
+                std::filesystem::remove(outside);
+                GTEST_SKIP() << "本平台既不允许建符号链接，也建不出目录连接点";
+            }
+#else
             std::filesystem::remove(outside);
             GTEST_SKIP() << "本机不允许建符号链接：" << linkError.message();
+#endif
         }
 
         const std::unique_ptr<RunningHttpServerFixture> fixture = makeVariantFixture(tree.directory(), true, false);
