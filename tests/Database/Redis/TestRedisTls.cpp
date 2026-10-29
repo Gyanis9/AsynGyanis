@@ -2,7 +2,8 @@
 // 接受密文、把明文拼给真 Redis（容器里的 redis 本身不带 TLS，所以终止器就是那条缺失的服务端）。
 // 判据落在「命令真的穿过了 TLS 往返」与三条校验去向（VerifyIdentity 正/负、VerifyCa 负、Required 正）
 // 以及 Preferred 回落到明文这一档上；终止器还能装订一份 OCSP 响应，用来钉住「VerifyCa 拒吊销、
-// Required 只加密不校验装订」。门控：ASYN_REDIS_TEST_PASSWORD 未设置整组 GTEST_SKIP。
+// Required 只加密不校验装订」。门控：未定义 DATABASE_HAS_REDIS 时整组 GTEST_SKIP；其余用例还要
+// ASYN_REDIS_TEST_PASSWORD 才跑，唯独 VerifyCa 拒吊销那条只做握手、不依赖真机服务。
 #include "Database/Common/ConnectionConfig.h"
 #include "Database/Common/DatabaseConnection.h"
 #include "Database/Common/DatabaseResult.h"
@@ -81,15 +82,16 @@ namespace AsynGyanis::Database
         /**
          * @brief TLS 终止器：accept 密文连接 → 服务端握手 → 与真 Redis 之间双向拼字节
          * @details 只服务本文件的用例（串行连接，逐个处理）；握手失败按「本连接作废」处置并计数，
-         *          负向用例正是靠「客户端拒了证书 → 终止器这边也握不成」这条链收场
+         *          负向用例正是靠「客户端拒了证书 → 终止器这边也握不成」这条链收场。
+         *          只握手模式只终止 TLS、不连上游，供不依赖真机服务的判据使用
          */
         class TlsTerminatingRedisProxy
         {
         public:
             TlsTerminatingRedisProxy(const std::filesystem::path &certificatePath, const std::filesystem::path &privateKeyPath, std::string upstreamHost,
-                                     const std::uint16_t upstreamPort, std::string stapledOcspResponse = {}) :
+                                     const std::uint16_t upstreamPort, std::string stapledOcspResponse = {}, const bool isHandshakeOnly = false) :
                 m_certificatePath(certificatePath), m_privateKeyPath(privateKeyPath), m_upstreamHost(std::move(upstreamHost)), m_upstreamPort(upstreamPort),
-                m_stapledOcspResponse(std::move(stapledOcspResponse))
+                m_stapledOcspResponse(std::move(stapledOcspResponse)), m_isHandshakeOnly(isHandshakeOnly)
             {
             }
 
@@ -213,7 +215,7 @@ namespace AsynGyanis::Database
                 Platform::FileDescriptor::close(listener);
             }
 
-            /// 一条客户连接：服务端握手 → 与上游 Redis 双向拼接（任一侧收口即收场）
+            /// 一条客户连接：服务端握手 → 与上游 Redis 双向拼接（任一侧收口即收场）；只握手模式下握手完即收场
             void serveOneConnection(SSL_CTX *const serverContext, const int clientSocket)
             {
                 applySocketTimeouts(clientSocket);
@@ -246,6 +248,16 @@ namespace AsynGyanis::Database
                                                    "；peek=" + std::to_string(probeResult) + "(" + std::to_string(probeErrno) + ")";
                         }
                     }
+                    SSL_free(ssl);
+                    return;
+                }
+
+                if (m_isHandshakeOnly)
+                {
+                    // 只做 TLS 终止：客户端在握手收尾校验装订，校验失败会先关连接。
+                    // 这里等它关，而不是抢先 SSL_shutdown，免得把「装订拒绝」测成「传输被掐」
+                    char probeByte = 0;
+                    static_cast<void>(::recv(clientSocket, &probeByte, 1, 0));
                     SSL_free(ssl);
                     return;
                 }
@@ -341,7 +353,8 @@ namespace AsynGyanis::Database
             std::filesystem::path      m_privateKeyPath;
             std::string                m_upstreamHost;
             std::uint16_t              m_upstreamPort{0};
-            std::string                m_stapledOcspResponse; ///< 非空时装订给客户端的 OCSP 响应（DER）
+            std::string                m_stapledOcspResponse;    ///< 非空时装订给客户端的 OCSP 响应（DER）
+            bool                       m_isHandshakeOnly{false}; ///< 只做 TLS 握手，不连上游 Redis
             std::thread                m_worker;
             std::atomic<bool>          m_isStopping{false};
             std::atomic<bool>          m_isFailed{false};
@@ -549,24 +562,23 @@ namespace AsynGyanis::Database
     }
 
     /**
-     * @brief VerifyCa 负向：装订的响应把叶证书判成已吊销，连接必须被拒
+     * @brief VerifyCa 负向：装订里叶证书已吊销，握手必须拒
+     * @details 只做 TLS 终止，不连任何 Redis：客户端在 SSL_connect 收尾校验装订，
+     *          这条判据不依赖真机服务，也不该被 ASYN_REDIS_TEST_PASSWORD 门控。
      */
     TEST(RedisTls, RejectsRevokedStapledOcspResponse)
     {
-        std::string       skipReason;
-        const std::string password = readGatedPassword(skipReason);
-        if (!skipReason.empty())
+        if (!kRedisDriverCompiled)
         {
-            GTEST_SKIP() << skipReason;
+            GTEST_SKIP() << "当前构建未编译 Redis 驱动（未定义 DATABASE_HAS_REDIS）";
         }
-        const ConnectionConfig upstream = upstreamConfigFromEnvironment(password);
-        const auto             material = AsynGyanis::TestSupport::makeOcspStaplingMaterial("redis_ocsp_revoked", V_OCSP_CERTSTATUS_REVOKED);
+        const auto material = AsynGyanis::TestSupport::makeOcspStaplingMaterial("redis_ocsp_revoked", V_OCSP_CERTSTATUS_REVOKED);
         ASSERT_TRUE(material.has_value()) << "OCSP 测试材料生成失败";
 
-        TlsTerminatingRedisProxy proxy(material->leafCertificatePath, material->leafPrivateKeyPath, upstream.host, upstream.port, material->responseDer);
+        TlsTerminatingRedisProxy proxy(material->leafCertificatePath, material->leafPrivateKeyPath, "127.0.0.1", 1, material->responseDer, true);
         ASSERT_TRUE(proxy.start()) << "TLS 终止器没起来";
 
-        ConnectionConfig configuration             = upstream;
+        ConnectionConfig configuration             = ConnectionConfig::redisDefault();
         configuration.host                         = "127.0.0.1";
         configuration.port                         = proxy.port();
         configuration.tls.mode                     = DatabaseTlsPolicy::Mode::VerifyCa;
