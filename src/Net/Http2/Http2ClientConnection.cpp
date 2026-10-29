@@ -54,10 +54,9 @@ namespace AsynGyanis::Net
             throw Base::InvalidArgumentException("Http2ClientConnection: 本端开流额度必须落在 1 到 2^30 之间：填 0 一条流都提不出，"
                                                  "填得更大就会让流号越过 RFC 9113 §5.1.1 的 2^31-1 上界。");
         }
-        if (config.maximumHeaderListByteCount == 0U || config.maximumHeaderListByteCount > std::numeric_limits<std::uint32_t>::max())
+        if (config.maximumHeaderListByteCount > std::numeric_limits<std::uint32_t>::max())
         {
-            throw Base::InvalidArgumentException("Http2ClientConnection: 头列表上限必须落在 1 到 2^32-1 之间：填 0 等于拒绝每一条响应，"
-                                                 "填得更大就无法写进 SETTINGS_MAX_HEADER_LIST_SIZE");
+            throw Base::InvalidArgumentException("Http2ClientConnection: 头列表上限不能大过 2^32-1：填得更大就无法写进 SETTINGS_MAX_HEADER_LIST_SIZE");
         }
     }
 

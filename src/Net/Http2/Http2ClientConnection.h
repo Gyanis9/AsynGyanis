@@ -110,7 +110,9 @@ namespace AsynGyanis::Net
             /// CONTINUATION 可以无限续，不设闸门等于让对端用一个头块把本端内存撑掉
             std::size_t maximumHeaderBlockByteCount{16u * 1024};
             /// 单个响应头列表的字节上限（RFC 9113 §6.5.2 的名长 + 值长 + 32 算式）；它同时写进
-            /// SETTINGS_MAX_HEADER_LIST_SIZE 与本端 HPACK 解码器，两个数必须同源
+            /// SETTINGS_MAX_HEADER_LIST_SIZE 与本端 HPACK 解码器，两个数必须同源。填 0 表示任何头字段
+            /// 都不许通过——每一条响应都会在头列表解码这一步失败。取值必须装得进 32 位，否则写不进
+            /// SETTINGS_MAX_HEADER_LIST_SIZE
             std::size_t maximumHeaderListByteCount{64u * 1024};
             /// 本端愿意收多大的响应正文；越过就把那条流判死并 RST 掉（连接留着给别人用）。
             /// 填 0 表示不限——要收大文件的使用方按这个开关放开
@@ -129,7 +131,7 @@ namespace AsynGyanis::Net
          * @throws Base::InvalidArgumentException 帧上限越出合法区间：那等于通告一个非法的
          *         SETTINGS_MAX_FRAME_SIZE，帧解码器当场就拒。开流额度填 0 或填得比 §5.1.1 的上界
          *         （2^30 条）还大也走这条：前者一条流都提不出，后者会让流号越过 2^31-1。头列表上限
-         *         填 0 或大过 2^32-1 同理：前者等于拒绝每一条响应，后者写不进 SETTINGS_MAX_HEADER_LIST_SIZE
+         *         大过 2^32-1 同理：那写不进 SETTINGS_MAX_HEADER_LIST_SIZE
          */
         Http2ClientConnection(Core::EventLoop &loop, std::unique_ptr<HttpOutboundConnection> transport) : Http2ClientConnection(loop, std::move(transport), Config{})
         {
@@ -501,7 +503,7 @@ namespace AsynGyanis::Net
          */
         Core::Task<bool> deliverReceivedBody(PendingStream &stream);
 
-        /// 本端 SETTINGS 的编码结果（通告 INITIAL_WINDOW_SIZE 与 MAX_FRAME_SIZE 两项）
+        /// 本端 SETTINGS 的编码结果（通告 ENABLE_PUSH=0、INITIAL_WINDOW_SIZE、MAX_FRAME_SIZE 与 MAX_HEADER_LIST_SIZE 四项）
         [[nodiscard]] std::string encodeLocalSettings() const;
 
         /// 归还本端已消费的接收窗口（连接级 + 流级各一条）

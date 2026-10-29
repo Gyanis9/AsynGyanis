@@ -825,8 +825,9 @@ namespace AsynGyanis::Net
         if (m_headerListByteCount > m_limits.maximumHeaderListByteCount)
         {
             noteHeaderLimitExceeded(std::format("本头块累计的头列表大小 {} 字节超出上限 {} 字节（RFC 9113 §6.5.2 的算式）："
-                                                "请调高 Http2ConnectionConfiguration::maximumHeaderListSize（随 "
-                                                "SETTINGS_MAX_HEADER_LIST_SIZE 通告给对端），或让对端少发头部",
+                                                "请调高服务端配置 Http2ConnectionConfiguration::maximumHeaderListSize 或客户端配置 "
+                                                "Http2ClientConnection::Config::maximumHeaderListByteCount（随 SETTINGS_MAX_HEADER_LIST_SIZE "
+                                                "通告给对端），或让对端少发头部",
                                                 m_headerListByteCount, m_limits.maximumHeaderListByteCount));
             return;
         }

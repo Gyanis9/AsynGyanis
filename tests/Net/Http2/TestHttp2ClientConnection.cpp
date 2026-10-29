@@ -197,8 +197,10 @@ namespace AsynGyanis::Net
          * @brief 一条按脚本行事的对端：验前奏、发自己的 SETTINGS 与 PING、回一条 200
          * @details 脚本不做任何宽松处理：本端少发一条 ACK、把空正文请求的 END_STREAM 漏掉，这里都会
          *          直接体现在「攒到的帧」上，由用例逐条断言。通路被本端关掉时不报错，只把已攒到的交出。
+         * @param paddedResponseHeaderValue 非空时在 200 响应里追加一个该长度的头值，用来把头列表撑过上限
          */
-        Core::Task<void> runScriptedPeer(Core::EventLoop &loop, TcpStream peer, PeerFrames &received, std::string &prefaceText)
+        Core::Task<void> runScriptedPeer(Core::EventLoop &loop, TcpStream peer, PeerFrames &received, std::string &prefaceText,
+                                         const std::string_view paddedResponseHeaderValue = {})
         {
             Http2FrameDecoder decoder;
             try
@@ -231,8 +233,14 @@ namespace AsynGyanis::Net
                         if (frame.header.type == Http2FrameType::Headers && !isAnswered)
                         {
                             isAnswered = true;
+                            std::vector<HpackHeaderField> responseFields{{":status", "200"}};
+                            if (!paddedResponseHeaderValue.empty())
+                            {
+                                // 解出来的头列表净大小按 RFC 9113 §6.5.2 算：名长 + 值长 + 32
+                                responseFields.push_back(HpackHeaderField{"x-padded", std::string(paddedResponseHeaderValue)});
+                            }
                             HpackEncoder      peerEncoder;
-                            const std::string headerBlock = peerEncoder.encode({HpackHeaderField{":status", "200"}});
+                            const std::string headerBlock = peerEncoder.encode(responseFields);
                             const std::string responseFrame =
                                     makeFrame(Http2FrameType::Headers, static_cast<std::uint8_t>(kHttp2FlagEndHeaders | kHttp2FlagEndStream), frame.header.streamId, headerBlock);
                             co_await peer.writeAll(responseFrame.data(), responseFrame.size());
@@ -1803,7 +1811,7 @@ namespace AsynGyanis::Net
         Core::EventLoop loop;
         int             clientDescriptor = -1;
         int             peerDescriptor   = -1;
-        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor));
+        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor)) << "无法创建套接字对";
 
         PeerFrames                    received;
         std::string                   prefaceText;
@@ -1817,13 +1825,55 @@ namespace AsynGyanis::Net
         loop.run();
 
         const Http2Frame *ownSettings = findFrame(received.frames, Http2FrameType::Settings, false);
-        ASSERT_NE(ownSettings, nullptr);
+        ASSERT_NE(ownSettings, nullptr) << "对端没收到客户端的 SETTINGS";
         Http2SettingsPayload payload;
         std::string          errorText;
         ASSERT_TRUE(parseHttp2SettingsPayload(*ownSettings, payload, &errorText)) << errorText;
         std::uint32_t advertised = 0;
-        ASSERT_TRUE(tryGetHttp2Setting(payload, Http2SettingIdentifier::MaxHeaderListSize, advertised));
+        ASSERT_TRUE(tryGetHttp2Setting(payload, Http2SettingIdentifier::MaxHeaderListSize, advertised)) << "SETTINGS 里没有 MAX_HEADER_LIST_SIZE";
         EXPECT_EQ(advertised, 1024U) << "SETTINGS 仍在通告出厂值";
+    }
+
+    /**
+     * @brief 钉住：响应头列表越过配置上限时，本端按既有的压缩错误路径收口
+     * @details 只钉 SETTINGS 通告值挡不住「通告接了配置、解码器仍停在 64 KiB」这种半截实现：
+     *          配置 1024 字节，让对端在 200 响应里追加一个 2048 字节的头值，解出来的头列表净大小
+     *          远超上限，解码器必须拒收。客户端把任何解码失败都当压缩上下文出错（RFC 9113 §4.3），
+     *          于是连接级判死并交代 COMPRESSION_ERROR 的 GOAWAY，请求拿到状态码 0 与点名头列表的
+     *          原因。
+     */
+    TEST(Http2ClientConnection, RejectsResponseHeaderListOverTheConfiguredLimit)
+    {
+        Core::EventLoop loop;
+        int             clientDescriptor = -1;
+        int             peerDescriptor   = -1;
+        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor)) << "无法创建套接字对";
+
+        PeerFrames                    received;
+        std::string                   prefaceText;
+        RawPairRunOutcome             outcome;
+        Http2ClientConnection::Config config;
+        config.maximumHeaderListByteCount = 1024;
+        // 具名变量而不是临时量：协程帧只拷视图，临时 std::string 在调用表达式结束时就没了
+        const std::string paddedHeaderValue(2048, 'x');
+        auto              peerWork   = runScriptedPeer(loop, TcpStream(Core::AsyncSocket(loop, peerDescriptor)), received, prefaceText, paddedHeaderValue);
+        auto              clientWork = runRawPairClientWithConfig(loop, TcpStream(Core::AsyncSocket(loop, clientDescriptor)), config, outcome);
+        static_cast<void>(peerWork.handle().resume());
+        static_cast<void>(clientWork.handle().resume());
+        loop.run();
+
+        ASSERT_TRUE(outcome.isStarted) << "前奏与 SETTINGS 交换要先走完，否则这条用例测的是连接前奏而不是解码器";
+        EXPECT_EQ(outcome.statusCode, 0) << "头列表越限的响应不该带着状态码交回去";
+        EXPECT_NE(outcome.errorMessage.find("头列表"), std::string::npos) << "失败原因要点名头列表越限，实际是：" << outcome.errorMessage;
+
+        const Http2Frame *goAway = findFrame(received.frames, Http2FrameType::GoAway, false);
+        ASSERT_NE(goAway, nullptr) << "连接级判死要先交代一条 GOAWAY";
+        Http2GoAwayPayload goAwayPayload;
+        std::string        goAwayErrorText;
+        ASSERT_TRUE(parseHttp2GoAwayPayload(*goAway, goAwayPayload, &goAwayErrorText)) << goAwayErrorText;
+        EXPECT_EQ(static_cast<std::uint16_t>(goAwayPayload.errorCode), static_cast<std::uint16_t>(Http2ErrorCode::CompressionError))
+                << "解码器拒收头块后按 RFC 9113 §4.3 的压缩错误收尾连接";
+        EXPECT_EQ(goAwayPayload.lastStreamId, 1U) << "已受理的流号要交代清楚";
     }
 
     /**

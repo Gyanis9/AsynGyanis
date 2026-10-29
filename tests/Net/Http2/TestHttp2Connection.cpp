@@ -18,6 +18,7 @@
 //
 // 逐项对照：帧类型与标志常量、静态表索引均取自 RFC 9113 §6 与 RFC 7541 Appendix A。
 
+#include "Net/Http2/Http2ClientConnection.h"
 #include "Net/Http2/Http2Connection.h"
 
 #include "NetTestSupport.h"
@@ -1144,17 +1145,19 @@ namespace AsynGyanis::Net
     }
 
     /**
-     * @brief 钉住：h2 这一侧的两个头列表出厂上限与 parser_limits 的同数
+     * @brief 钉住：h2 这一侧的头列表出厂上限与 parser_limits 同数
      * @details 三条通道对「同一个头块体量」先要给出同一个出厂数，运维才谈得上用一个键调整台机器：
      *          h1 与 h3 只吃 parser_limits，h2 多一道随 SETTINGS 宣告的闸门，两数不同就会让 h2 提前
-     *          撞墙（原先是 16 KiB 对 64 KiB）。`HpackDecoderLimits` 那份也要钉——出站 h2 客户端的
-     *          解码器就吃它的默认值，那条通道上没有调它的入口。改了任一侧的默认值这条用例就红。
+     *          撞墙（原先是 16 KiB 对 64 KiB）。`HpackDecoderLimits` 与出站 h2 客户端的 Config 默认值
+     *          也要钉：两处都给同一个 64 KiB，使用方还能按 Config 收紧或放宽。改了任一处的默认值这条
+     *          用例就红。
      */
     TEST(Http2Connection, AdvertisesHeaderListSizeMatchingTheParserBlockLimit)
     {
         EXPECT_EQ(Http2ConnectionConfiguration{}.maximumHeaderListSize, HttpParserLimits{}.maximumHeaderBlockLength);
         EXPECT_EQ(HpackDecoderLimits{}.maximumHeaderListByteCount, HttpParserLimits{}.maximumHeaderBlockLength)
-                << "出站 h2 客户端的解码器用的就是这份默认值，比另两条通道小会让同一个响应换个协议解不开";
+                << "HPACK 解码器的出厂上限比另两条通道小会让同一个响应换个协议解不开";
+        EXPECT_EQ(Http2ClientConnection::Config{}.maximumHeaderListByteCount, HttpParserLimits{}.maximumHeaderBlockLength) << "出站 h2 客户端缺省的头列表上限要跟另两条通道同档";
     }
 
     /**
