@@ -100,8 +100,8 @@ namespace AsynGyanis::Net
          */
         static constexpr std::size_t kDefaultMaximumResponseBodyBytes = 8ull * 1024 * 1024;
 
-        /// 本端的接收能力：前两项既写进 SETTINGS 通告给对端，也被本端自己守住；
-        /// 后面三项是本端内部的闸门（头块缓冲、正文胃口、开流配额），不对外承诺
+        /// 本端的接收能力：窗口、帧上限与头列表上限既写进 SETTINGS 通告给对端，也被本端自己守住；
+        /// 其余三项是本端内部的闸门（头块缓冲、正文胃口、开流配额），不对外承诺
         struct Config
         {
             std::uint32_t initialWindowByteCount{64u * 1024}; ///< 本端愿意为一条流缓冲多少未读正文字节
@@ -109,6 +109,9 @@ namespace AsynGyanis::Net
             /// 单个头块（HEADERS 与其后 CONTINUATION 片段之和）的压缩后字节上限，与服务端侧同档：
             /// CONTINUATION 可以无限续，不设闸门等于让对端用一个头块把本端内存撑掉
             std::size_t maximumHeaderBlockByteCount{16u * 1024};
+            /// 单个响应头列表的字节上限（RFC 9113 §6.5.2 的名长 + 值长 + 32 算式）；它同时写进
+            /// SETTINGS_MAX_HEADER_LIST_SIZE 与本端 HPACK 解码器，两个数必须同源
+            std::size_t maximumHeaderListByteCount{64u * 1024};
             /// 本端愿意收多大的响应正文；越过就把那条流判死并 RST 掉（连接留着给别人用）。
             /// 填 0 表示不限——要收大文件的使用方按这个开关放开
             std::size_t maximumResponseBodyBytes{kDefaultMaximumResponseBodyBytes};
@@ -125,7 +128,8 @@ namespace AsynGyanis::Net
          * @param transport 已连上（TLS 已握手且 ALPN 选到 h2）的通路，所有权交给本对象
          * @throws Base::InvalidArgumentException 帧上限越出合法区间：那等于通告一个非法的
          *         SETTINGS_MAX_FRAME_SIZE，帧解码器当场就拒。开流额度填 0 或填得比 §5.1.1 的上界
-         *         （2^30 条）还大也走这条：前者一条流都提不出，后者会让流号越过 2^31-1
+         *         （2^30 条）还大也走这条：前者一条流都提不出，后者会让流号越过 2^31-1。头列表上限
+         *         填 0 或大过 2^32-1 同理：前者等于拒绝每一条响应，后者写不进 SETTINGS_MAX_HEADER_LIST_SIZE
          */
         Http2ClientConnection(Core::EventLoop &loop, std::unique_ptr<HttpOutboundConnection> transport) : Http2ClientConnection(loop, std::move(transport), Config{})
         {

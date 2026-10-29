@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,13 +45,19 @@ namespace AsynGyanis::Net
     } // namespace
 
     Http2ClientConnection::Http2ClientConnection(Core::EventLoop &loop, std::unique_ptr<HttpOutboundConnection> transport, const Config config) :
-        m_loop(loop), m_transport(std::move(transport)), m_config(config), m_decoder(Http2FrameLimits{.maximumFrameSizeByteCount = config.maximumFrameByteSize}), m_flushTurn(loop)
+        m_loop(loop), m_transport(std::move(transport)), m_config(config), m_decoder(Http2FrameLimits{.maximumFrameSizeByteCount = config.maximumFrameByteSize}),
+        m_headerDecoder(HpackDecoderLimits{.maximumHeaderListByteCount = config.maximumHeaderListByteCount}), m_flushTurn(loop)
     {
         m_connectionSendWindowByteCount = kHttp2InitialWindowSizeByteCount;
         if (config.maximumOpenedStreamCount == 0U || config.maximumOpenedStreamCount > kMaximumOpenedStreamCount)
         {
             throw Base::InvalidArgumentException("Http2ClientConnection: 本端开流额度必须落在 1 到 2^30 之间：填 0 一条流都提不出，"
                                                  "填得更大就会让流号越过 RFC 9113 §5.1.1 的 2^31-1 上界。");
+        }
+        if (config.maximumHeaderListByteCount == 0U || config.maximumHeaderListByteCount > std::numeric_limits<std::uint32_t>::max())
+        {
+            throw Base::InvalidArgumentException("Http2ClientConnection: 头列表上限必须落在 1 到 2^32-1 之间：填 0 等于拒绝每一条响应，"
+                                                 "填得更大就无法写进 SETTINGS_MAX_HEADER_LIST_SIZE");
         }
     }
 
@@ -128,10 +135,10 @@ namespace AsynGyanis::Net
         payload.parameters.push_back(Http2Setting{.identifier = static_cast<std::uint16_t>(Http2SettingIdentifier::EnablePush), .value = 0U});
         payload.parameters.push_back(Http2Setting{.identifier = static_cast<std::uint16_t>(Http2SettingIdentifier::InitialWindowSize), .value = m_config.initialWindowByteCount});
         payload.parameters.push_back(Http2Setting{.identifier = static_cast<std::uint16_t>(Http2SettingIdentifier::MaxFrameSize), .value = m_config.maximumFrameByteSize});
-        // 本端解码器按 HpackDecoderLimits 的出厂值构造，通告给对端的头列表上限必须就是同一个数：
+        // 本端解码器按同一份配置构造，通告给对端的头列表上限必须就是同一个数：
         // 两个数各写一份的话，本端按住一把更紧的尺子拒收，对端却以为可以发到通告值
         payload.parameters.push_back(Http2Setting{.identifier = static_cast<std::uint16_t>(Http2SettingIdentifier::MaxHeaderListSize),
-                                                  .value      = static_cast<std::uint32_t>(HpackDecoderLimits{}.maximumHeaderListByteCount)});
+                                                  .value      = static_cast<std::uint32_t>(m_config.maximumHeaderListByteCount)});
         return encodeHttp2SettingsFrame(payload);
     }
 

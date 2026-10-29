@@ -282,6 +282,21 @@ namespace AsynGyanis::Net
             co_return;
         }
 
+        /// 用指定配置走完「前奏 → 一条 GET → 礼貌收尾」
+        Core::Task<void> runRawPairClientWithConfig(Core::EventLoop &loop, TcpStream clientSide, Http2ClientConnection::Config config, RawPairRunOutcome &outcome)
+        {
+            auto connection =
+                    std::make_unique<Http2ClientConnection>(loop, HttpOutboundConnection::forPlain(HttpOutboundEndpointKey{"peer", 0U, false}, std::move(clientSide)), config);
+            outcome.isStarted = co_await connection->start(kClientWaitTimeout);
+
+            const std::vector<std::pair<std::string, std::string>> outboundHeaders{{"host", "elsewhere"}, {"x-trace", "keep-me"}};
+            Http2ClientResponse                                    response = co_await connection->request("http", "peer", "GET", "/tick", outboundHeaders, {}, kClientWaitTimeout);
+            outcome.statusCode                                              = response.statusCode;
+            outcome.errorMessage                                            = std::move(response.errorMessage);
+            co_await connection->shutdown();
+            co_return;
+        }
+
         /// 「一条连接只许开一条流」那趟的结论
         struct StreamBudgetRunOutcome
         {
@@ -1778,6 +1793,37 @@ namespace AsynGyanis::Net
         ASSERT_TRUE(parseHttp2GoAwayPayload(*goAway, goAwayPayload, &goAwayErrorText)) << goAwayErrorText;
         EXPECT_EQ(goAwayPayload.lastStreamId, 1U) << "已受理的最后一条流之外，对端可以把更后面的流整个不当回事";
         EXPECT_EQ(static_cast<std::uint16_t>(goAwayPayload.errorCode), static_cast<std::uint16_t>(Http2ErrorCode::NoError)) << "正常收尾不该带错误码";
+    }
+
+    /**
+     * @brief 钉住：客户端通告的 MAX_HEADER_LIST_SIZE 来自 Config，不再写死 64 KiB
+     */
+    TEST(Http2ClientConnection, AdvertisesTheConfiguredMaximumHeaderListSize)
+    {
+        Core::EventLoop loop;
+        int             clientDescriptor = -1;
+        int             peerDescriptor   = -1;
+        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor));
+
+        PeerFrames                    received;
+        std::string                   prefaceText;
+        RawPairRunOutcome             outcome;
+        Http2ClientConnection::Config config;
+        config.maximumHeaderListByteCount = 1024;
+        auto peerWork                     = runScriptedPeer(loop, TcpStream(Core::AsyncSocket(loop, peerDescriptor)), received, prefaceText);
+        auto clientWork                   = runRawPairClientWithConfig(loop, TcpStream(Core::AsyncSocket(loop, clientDescriptor)), config, outcome);
+        static_cast<void>(peerWork.handle().resume());
+        static_cast<void>(clientWork.handle().resume());
+        loop.run();
+
+        const Http2Frame *ownSettings = findFrame(received.frames, Http2FrameType::Settings, false);
+        ASSERT_NE(ownSettings, nullptr);
+        Http2SettingsPayload payload;
+        std::string          errorText;
+        ASSERT_TRUE(parseHttp2SettingsPayload(*ownSettings, payload, &errorText)) << errorText;
+        std::uint32_t advertised = 0;
+        ASSERT_TRUE(tryGetHttp2Setting(payload, Http2SettingIdentifier::MaxHeaderListSize, advertised));
+        EXPECT_EQ(advertised, 1024U) << "SETTINGS 仍在通告出厂值";
     }
 
     /**
