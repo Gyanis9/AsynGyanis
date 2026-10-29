@@ -576,9 +576,24 @@ namespace AsynGyanis::Net
         stream.pendingHeaderBlock.clear();
         if (!m_headerDecoder.decode(headerBlock, headerFields, &errorText))
         {
-            // HPACK 动态表是连接级状态：解不开就等于两边的表已经错位，留着连接只会让后面的每个
-            // 头块都解歪（RFC 9113 §4.3 要求按 COMPRESSION_ERROR 收尾连接）
-            failConnection(Http2ErrorCode::CompressionError, "响应头块解码失败：" + errorText);
+            if (!m_headerDecoder.isLimitExceeded())
+            {
+                // HPACK 动态表是连接级状态：解不开就等于两边的表已经错位，留着连接只会让后面的每个
+                // 头块都解歪（RFC 9113 §4.3 要求按 COMPRESSION_ERROR 收尾连接）
+                failConnection(Http2ErrorCode::CompressionError, "响应头块解码失败：" + errorText);
+                return false;
+            }
+            // 头列表越限只是这一条响应超出本端胃口：解码器已把整块解完，动态表仍与对端同步
+            // （RFC 9113 §10.5.1 要求把头块处理完以保证连接状态一致），按流错误结掉这一条流即可，
+            // 连接留给别的流用。已经结过的流不再补第二枚复位
+            if (!stream.isReset)
+            {
+                stream.isReset               = true;
+                stream.response.errorMessage = std::format("流 {} 的响应头列表超过本端上限 {} 字节（Http2ClientConnection::Config::maximumHeaderListByteCount，"
+                                                           "随 SETTINGS_MAX_HEADER_LIST_SIZE 通告）：只结这一条流，连接留给别的流",
+                                                           stream.streamId, m_config.maximumHeaderListByteCount);
+                appendOutgoing(encodeHttp2RstStreamFrame(Http2RstStreamPayload{.errorCode = Http2ErrorCode::EnhanceYourCalm}, stream.streamId));
+            }
             return false;
         }
 
