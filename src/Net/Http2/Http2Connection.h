@@ -419,13 +419,16 @@ namespace AsynGyanis::Net
          *
          * @details 头块总时限要从 HEADERS 的到达时刻起算，而不是从最近一次读取起算：逐帧慢速的
          *          CONTINUATION 每来一段都会刷新上层按读取间隔设的读超时，只有绝对起点能约束总时长。
-         * @return std::optional<std::chrono::steady_clock::time_point> 起始时刻；没有正在拼接的头块时为空
+         *          起点覆盖三种情形：头块正在拼接、HEADERS 帧本身只到一部分字节、连接已进入 Open
+         *          但还没收到过任何 HEADERS（首个请求头的预算从这一刻起算）。
+         * @return std::optional<std::chrono::steady_clock::time_point> 起始时刻；三种情形都不成立时为空
          */
         [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> pendingHeaderBlockStartedAt() const noexcept;
 
         /**
          * @brief 取当前正在拼接的头块所属的流号
-         * @return std::uint32_t 流号；没有正在拼接的头块时为 0（对端流号非 0，0 不可能是合法取值）
+         * @return std::uint32_t 流号；没有正在拼接的头块时为 0（对端流号非 0，0 不可能是合法取值）。
+         *         半帧 HEADERS 的帧头还没到齐时同样返回 0
          */
         [[nodiscard]] std::uint32_t pendingHeaderBlockStreamId() const noexcept;
 
@@ -1024,6 +1027,11 @@ namespace AsynGyanis::Net
 
         /// 正在拼的头块的绝对起始时刻：与拼接态同生共死，上层据此算头块总时限的剩余预算
         std::optional<std::chrono::steady_clock::time_point> m_pendingHeaderBlockStartedAt{};
+        /// 半帧的起始时刻：帧还没收齐时也要让头块预算有绝对起点
+        std::optional<std::chrono::steady_clock::time_point> m_partialFrameStartedAt{};
+        /// 连接进入 Open 的时刻：首个请求头预算从这里起算
+        std::optional<std::chrono::steady_clock::time_point> m_firstRequestHeaderStartedAt{};
+        bool                                                 m_hasReceivedRequestHeader{false}; ///< 是否已收到过 HEADERS
 
         std::vector<HpackHeaderFieldView> m_decodedHeaderFields; ///< 头块解码的落点（视图）：表容量跨头块留着，字段本身每次解码重写
         HpackFieldArena                   m_headerFieldArena;    ///< 视图引用的字节池：容量跨头块复用，字段名值不再各要两条字符串

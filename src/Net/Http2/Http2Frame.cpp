@@ -809,6 +809,47 @@ namespace AsynGyanis::Net
         return m_hasPendingFrame ? Http2FrameDecodeStatus::Frame : Http2FrameDecodeStatus::NeedMore;
     }
 
+    bool Http2FrameDecoder::hasPartialFrame() const noexcept
+    {
+        return !m_hasPendingFrame && m_stage != Stage::Failed && (m_headerBytesSeen > 0 || m_payloadBytesSeen > 0 || m_stage == Stage::Payload);
+    }
+
+    std::optional<Http2FrameType> Http2FrameDecoder::pendingFrameType() const noexcept
+    {
+        if (!hasPartialFrame())
+        {
+            return std::nullopt;
+        }
+        if (m_stage == Stage::Payload)
+        {
+            return m_currentHeader.type;
+        }
+        if (m_headerBytesSeen < 4)
+        {
+            return std::nullopt;
+        }
+        return static_cast<Http2FrameType>(m_headerBytes[3]);
+    }
+
+    std::optional<std::uint32_t> Http2FrameDecoder::pendingFrameStreamId() const noexcept
+    {
+        if (!hasPartialFrame())
+        {
+            return std::nullopt;
+        }
+        if (m_stage == Stage::Payload)
+        {
+            return m_currentHeader.streamId;
+        }
+        if (m_headerBytesSeen < kHttp2FrameHeaderByteCount)
+        {
+            return std::nullopt;
+        }
+        const std::uint32_t streamId = (static_cast<std::uint32_t>(m_headerBytes[5]) << 24) | (static_cast<std::uint32_t>(m_headerBytes[6]) << 16) |
+                                       (static_cast<std::uint32_t>(m_headerBytes[7]) << 8) | static_cast<std::uint32_t>(m_headerBytes[8]);
+        return streamId & kHttp2MaximumStreamId;
+    }
+
     std::size_t Http2FrameDecoder::consumedByteCount() const
     {
         return m_consumedByteCount;

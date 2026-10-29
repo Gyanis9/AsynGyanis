@@ -101,17 +101,15 @@ namespace AsynGyanis::Net
         }
 
         /**
-         * @brief 取当前头块的绝对截止时刻（HEADERS 到达时刻 + requestHeaderTimeout）
+         * @brief 取当前头块的绝对截止时刻（HEADERS 首字节到达时刻 + requestHeaderTimeout）
          * @details 头块总时限与读超时的区别：读超时量相邻两次读取的间隔，对端每来一段 CONTINUATION
-         *          都能把它顶回去；本时限从 HEADERS 的到达时刻起算，只有绝对起点关得住慢速续帧。
+         *          都能把它顶回去；本时限按绝对起点算，只有绝对起点关得住慢速续帧。起点由连接层给：
+         *          头块正在拼接时是 HEADERS 的到达时刻，HEADERS 帧只到一部分字节时是该帧首字节的时刻，
+         *          连接已进入 Open 却还没收到任何 HEADERS 时是协商完成的时刻。
          * @param connection 连接层状态机
          * @param limits 连接级限额；requestHeaderTimeout 为 0 表示关闭这项保护
-         * @return std::optional<std::chrono::steady_clock::time_point> 截止时刻；没有正在拼接的头块、
-         *         或这项保护关闭时为空
-         * @note 残余面：本时限只覆盖「HEADERS 已解出、END_HEADERS 未到」这一段。帧解码器把半帧
-         *       缓冲在自己内部，不暴露半帧的类型与起始时刻，因此一个 HEADERS 帧自身被逐字节滴送
-         *       时只受 readTimeout 约束，没有总预算；要补这一面得让帧层记下帧头收齐的时刻。
-         *       主循环、读一批字节之后的推进与隧道循环都经 refreshConnectionDeadlineWithinHeaderBlockBudget() 判定。
+         * @return std::optional<std::chrono::steady_clock::time_point> 截止时刻；没有起点或这项保护关闭时为空
+         * @note 主循环、读一批字节之后的推进与隧道循环都经 refreshConnectionDeadlineWithinHeaderBlockBudget() 判定。
          */
         std::optional<std::chrono::steady_clock::time_point> pendingHeaderBlockDeadline(const Http2Connection &connection, const HttpServerLimits &limits)
         {
@@ -135,7 +133,8 @@ namespace AsynGyanis::Net
          */
         std::string formatHeaderBlockTimeoutReason(const std::uint32_t streamId, const std::chrono::milliseconds timeout)
         {
-            return std::format("流 {} 的头块超出总时限 {} 毫秒（从 HEADERS 帧起算）：慢速 CONTINUATION 不得让一条连接长期停在头块拼接上", streamId, timeout.count());
+            const std::string target = streamId == 0U ? "连接" : std::format("流 {}", streamId);
+            return std::format("{}在 {} 毫秒内没有收齐请求头（从 HEADERS 首字节或连接协商完成起算）：慢速头字节不得让一条连接长期停在头块拼接上", target, timeout.count());
         }
     } // namespace
 

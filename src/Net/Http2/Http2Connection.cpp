@@ -309,7 +309,11 @@ namespace AsynGyanis::Net
             const Http2FrameDecodeStatus decodeStatus = m_frameDecoder.parse(data + consumedByteCount, length - consumedByteCount);
             if (decodeStatus == Http2FrameDecodeStatus::NeedMore)
             {
-                // 帧还没凑齐：本段字节已全部交给解码器缓冲，等上层再喂
+                // 半帧也要有绝对起点：HEADERS 帧自身被逐字节滴送时，预算不能等整帧收齐才开始
+                if (m_frameDecoder.hasPartialFrame() && !m_partialFrameStartedAt.has_value())
+                {
+                    m_partialFrameStartedAt = std::chrono::steady_clock::now();
+                }
                 break;
             }
             if (decodeStatus == Http2FrameDecodeStatus::Error)
@@ -320,8 +324,11 @@ namespace AsynGyanis::Net
             }
 
             consumedByteCount += m_frameDecoder.consumedByteCount();
-            Http2Frame frame = m_frameDecoder.takeFrame();
-            if (!handleFrame(std::move(frame)))
+            Http2Frame frame   = m_frameDecoder.takeFrame();
+            const bool handled = handleFrame(std::move(frame));
+            // 帧已收齐：半帧起点归零；beginHeaderBlock 已用它作头块起点
+            m_partialFrameStartedAt.reset();
+            if (!handled)
             {
                 return Http2ConnectionFeedStatus::Failed;
             }
@@ -512,13 +519,32 @@ namespace AsynGyanis::Net
 
     std::optional<std::chrono::steady_clock::time_point> Http2Connection::pendingHeaderBlockStartedAt() const noexcept
     {
-        // 只在本端正在拼头块时有值：块一收齐就清空，上层据此停掉头块总时限
-        return m_isAssemblingHeaderBlock ? m_pendingHeaderBlockStartedAt : std::nullopt;
+        if (m_isAssemblingHeaderBlock)
+        {
+            return m_pendingHeaderBlockStartedAt;
+        }
+        if (m_partialFrameStartedAt.has_value() && m_frameDecoder.pendingFrameType() == Http2FrameType::Headers)
+        {
+            return m_partialFrameStartedAt;
+        }
+        if (!m_hasReceivedRequestHeader && m_state == Http2ConnectionState::Open)
+        {
+            return m_firstRequestHeaderStartedAt;
+        }
+        return std::nullopt;
     }
 
     std::uint32_t Http2Connection::pendingHeaderBlockStreamId() const noexcept
     {
-        return m_isAssemblingHeaderBlock ? m_pendingHeaderStreamId : 0;
+        if (m_isAssemblingHeaderBlock)
+        {
+            return m_pendingHeaderStreamId;
+        }
+        if (m_partialFrameStartedAt.has_value() && m_frameDecoder.pendingFrameType() == Http2FrameType::Headers)
+        {
+            return m_frameDecoder.pendingFrameStreamId().value_or(0U);
+        }
+        return 0U;
     }
 
     Http2ResponseSendStatus Http2Connection::sendResponseHeaders(const std::uint32_t streamId, const std::uint32_t statusCode, const std::vector<HpackHeaderField> &headerFields,
@@ -845,8 +871,10 @@ namespace AsynGyanis::Net
         m_pendingHeaderPurpose    = purpose;
         m_pendingHeaderEndStream  = endStream;
         // 记绝对起点而不是逐帧刷新：CONTINUATION 可以一段段慢慢来，头块总时限只有按 HEADERS 的
-        // 到达时刻算才关得住，上层据此把连接 deadline 取 min
-        m_pendingHeaderBlockStartedAt = std::chrono::steady_clock::now();
+        // 到达时刻算才关得住，上层据此把连接 deadline 取 min。
+        // 帧已经收齐，但预算仍从它的第一个字节起算；整帧一次到达时半帧起点为空，落到此刻
+        m_pendingHeaderBlockStartedAt = m_partialFrameStartedAt.value_or(std::chrono::steady_clock::now());
+        m_hasReceivedRequestHeader    = true;
         m_pendingHeaderBlock.clear();
         if (!appendHeaderBlockFragment(firstFragment))
         {
@@ -1895,6 +1923,8 @@ namespace AsynGyanis::Net
         // 失败连接不再拼任何头块：不清的话 pendingHeaderBlockStartedAt() 会一直报「正在拼头块」，
         // 上层据此把已死的连接继续按头块预算收口
         clearHeaderBlockAssembly();
+        m_partialFrameStartedAt.reset();
+        m_firstRequestHeaderStartedAt.reset();
         // 半块字节也一并丢掉：失败态不会再拼新块，别让一条已死的连接把最多
         // maximumHeaderBlockByteCount 的缓冲与内容带到析构
         m_pendingHeaderBlock = std::string{};

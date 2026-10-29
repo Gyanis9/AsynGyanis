@@ -404,10 +404,11 @@ namespace AsynGyanis::Net
         }
         // 收到非 ACK 的 SETTINGS 必须回一个空负载 ACK（§6.5.3）
         appendOutgoing(encodeHttp2SettingsFrame(Http2SettingsPayload{.isAcknowledgement = true}));
-        // 前奏之后的第一个 SETTINGS 收下，连接才算协商完成
+        // 前奏之后的第一个 SETTINGS 收下，连接才算协商完成；首个请求头的预算从这一刻起算
         if (m_state == Http2ConnectionState::AwaitingSettings)
         {
-            m_state = Http2ConnectionState::Open;
+            m_state                       = Http2ConnectionState::Open;
+            m_firstRequestHeaderStartedAt = std::chrono::steady_clock::now();
         }
         // 参数落定之后（可能是窗口或分片上限变大）再续发：ACK 排在被唤醒的正文之前
         pumpAllSendQueues();

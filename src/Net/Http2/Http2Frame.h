@@ -17,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -645,6 +646,26 @@ namespace AsynGyanis::Net
          * @see takeFrame(), consumedByteCount(), errorKind(), errorMessage()
          */
         Http2FrameDecodeStatus parse(const char *data, std::size_t length);
+
+        /**
+         * @brief 当前是否有收了一半的帧
+         * @return true 表示帧头或负载还没收齐；已有产出待取走的帧时为 false
+         */
+        [[nodiscard]] bool hasPartialFrame() const noexcept;
+
+        /**
+         * @brief 取半帧的帧类型
+         * @details 帧头的前 4 字节（3 字节长度 + 类型）到齐即可读出；只到 1 到 3 字节时为空。
+         * @return std::optional<Http2FrameType> 类型；没有半帧或类型字节未到齐时为空
+         */
+        [[nodiscard]] std::optional<Http2FrameType> pendingFrameType() const noexcept;
+
+        /**
+         * @brief 取半帧的流号
+         * @details 帧头 9 字节全部到齐才有值；R 位按 RFC 9113 §4.1 忽略。
+         * @return std::optional<std::uint32_t> 流号；没有半帧或帧头未收齐时为空
+         */
+        [[nodiscard]] std::optional<std::uint32_t> pendingFrameStreamId() const noexcept;
 
         /**
          * @brief 取回最近一次 parse() 实际消费的字节数
