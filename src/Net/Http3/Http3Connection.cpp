@@ -616,6 +616,15 @@ namespace AsynGyanis::Net
         if (isEndStream && !state.isPeerFinished && !state.isAbandoned && !m_isBroken)
         {
             state.isPeerFinished = true;
+            // 干净收尾时读取器里不许再有没解出的字节：RFC 9114 §7.1 规定流上最后一个帧被截断
+            // 要按 H3_FRAME_ERROR 处理。头段被判畸形时本端已停止解释这条流，缓冲里剩下的是有意
+            // 不解的后续帧，不能据此判截断；其余情况到收尾还没解出的只可能是半截帧。
+            // 连接随即作废，这一趟的额度归还与流表回收都不必再做
+            if (!state.isHeadRejected && state.reader.has_value() && state.reader->pendingByteCount() != 0)
+            {
+                breakConnection(Http3ErrorCode::FrameError, std::format("流 {} 收尾时仍有未解完的帧字节：RFC 9114 §7.1 要求按 H3_FRAME_ERROR 处理", streamId));
+                return;
+            }
             // 头段还压在解码器等那条编码器流的指令时不收这个尾：交付点在 deliverResumedFieldSection，
             // 那里补一次收尾。就地收尾等于把这条消息判成空——拿「已完」当「已收齐」的上层会交回一份
             // 一个字段都没有的响应，而对端其实只是把指令排在了头段后面
@@ -1218,6 +1227,9 @@ namespace AsynGyanis::Net
         {
             return;
         }
+        // 对端不再发这条流：读取器缓冲里还没解出的字节随之丢掉，它们已经由传输层收下，不补还额度，
+        // QUIC 层按「已消费加已丢弃」对上高水位时就永远差一截，这条入站流退不了役
+        creditDroppedReaderBytes(streamId, entry->second);
         entry->second.isPeerFinished = true;
         entry->second.isAbandoned    = true;
         if (m_callbacks.onStreamReset)

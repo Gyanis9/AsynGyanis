@@ -776,6 +776,37 @@ TEST(Http3Connection, FrameLayerFailuresOnRequestStreamBreakTheConnection)
     }
 }
 
+/**
+ * @brief 干净收尾时最后一个帧被截断：按 RFC 9114 §7.1 是 H3_FRAME_ERROR 连接错误
+ * @details 头段完整到达后，对端又给出了 DATA 帧的类型与长度却一个载荷字节都不给，然后 FIN。
+ *          这一截残在读取器缓冲里，过去会被静默收下，请求照常收尾——上层拿到的是一条比对端
+ *          宣告更短的正文，而 §7.1 明写「流干净收尾时，若流上最后一个帧被截断，按 H3_FRAME_ERROR
+ *          处置」。因此收尾之前要检查读取器里是否还有没解出的字节
+ * @note 证伪：去掉收尾分支里的残余检查，isBroken 与原因判据红，requestsEnded 从空变成一条
+ */
+TEST(Http3Connection, TruncatedFrameAtCleanStreamEndBreaksTheConnection)
+{
+    FakeTransport     transport;
+    EventLog          events;
+    auto              connection = makeConnection(transport, events);
+    std::string       encoderBytes;
+    const std::string headerBlock = encodeSection(minimalRequestFields(), encoderBytes);
+
+    // 头段完整交付，但这一趟不结束流：请求还等着正文
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(makeFrame(0x01, headerBlock)), false);
+    ASSERT_EQ(events.headerBlocksReceived.size(), 1U) << "前提：头段本身是完整的";
+    // 只给 DATA 的类型与长度（声明 5 字节载荷），载荷一个字节都不给
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(std::string("\x00\x05", 2)), false);
+    ASSERT_FALSE(connection->isBroken()) << "前提：半帧还不算错，可以等下趟补齐";
+    // 对端就在这个残帧后面 FIN
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(std::string{}), true);
+
+    EXPECT_TRUE(connection->isBroken());
+    EXPECT_EQ(connection->connectionErrorCode(), Http3ErrorCode::FrameError);
+    EXPECT_NE(connection->connectionErrorReason().find("未解完"), std::string::npos) << "实际原因：" << connection->connectionErrorReason();
+    EXPECT_TRUE(events.requestsEnded.empty()) << "残帧后面的收尾不得派发";
+}
+
 TEST(Http3Connection, BlockedFieldSectionIsDeliveredOnceTheEncoderStreamCatchesUp)
 {
     FakeTransport                  transport;
@@ -1712,6 +1743,58 @@ TEST(Http3Connection, CancellingAnUnknownStreamChangesNothing)
     EXPECT_FALSE(connection->isBroken());
     EXPECT_TRUE(events.streamsReset.empty());
     EXPECT_TRUE(events.streamsClosed.empty());
+}
+
+/**
+ * @brief 对端取消一条流时，读取器缓冲里没记账的字节要补还接收窗口
+ * @details 只送 HEADERS 的类型字节，帧还没收齐，读取器缓冲里压着这一字节。对端 RESET_STREAM
+ *          之后本端摘掉流状态，这一字节若不补还，QUIC 层按「已消费加已丢弃」对上高水位时
+ *          永远差一截，流条目就退不了役。
+ * @note 证伪：去掉 noteStreamCancelledByPeer 里的补还，creditedOf 停在 0。
+ */
+TEST(Http3Connection, PeerCancellationCreditsTheBufferedReaderBytes)
+{
+    FakeTransport transport;
+    EventLog      events;
+    auto          connection = makeConnection(transport, events);
+
+    // 只有类型字节：读取器已经建好，完整帧还没解出来
+    const std::uint8_t headersType = 0x01;
+    connection->consumeStreamData(kRequestStreamId, std::span<const std::uint8_t>(&headersType, 1), false);
+    ASSERT_EQ(transport.creditedOf(kRequestStreamId), 0U) << "前提：半帧还在读取器缓冲里，尚未记账";
+
+    connection->noteStreamCancelledByPeer(kRequestStreamId, 0, true);
+
+    EXPECT_EQ(transport.creditedOf(kRequestStreamId), 1U) << "缓冲里那一字节没有被补还";
+    ASSERT_EQ(events.streamsReset.size(), 1U);
+    EXPECT_EQ(events.streamsReset[0].first, kRequestStreamId);
+    EXPECT_EQ(events.streamsReset[0].second, Http3ErrorCode::RequestCancelled);
+}
+
+/**
+ * @brief 头段已判畸形时，对端补完正文再 FIN 不算截断：连接要留着把 400 送出去
+ * @details 头段被判畸形后本端停止解释这条流，读取器里剩下的是有意不解的后续帧。RFC 9114 §7.1
+ *          的截断判据针对本端确实在解、却没解完的最后一帧；把已停止解释的余量也算进去，
+ *          畸形头加正文这类请求就会把整条连接带走，而会话已经备好了 400。
+ * @note 证伪：去掉收尾残余检查里的 isHeadRejected 排除，本条在连接被误判处红。
+ */
+TEST(Http3Connection, MalformedHeadWithBodyEndingCleanlyKeepsTheConnectionAlive)
+{
+    FakeTransport transport;
+    EventLog      events;
+    auto          connection = makeConnection(transport, events);
+    auto          fields     = minimalRequestFields();
+    fields.back().name       = "Accept"; // 大写：RFC 9114 §4.2 判畸形
+    std::string       encoderBytes;
+    const std::string headerBlock = encodeSection(fields, encoderBytes);
+
+    // 畸形头段与完整正文同一趟到达：本端判完头就停止解释，正文留在读取器里
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(makeFrame(0x01, headerBlock) + makeFrame(0x00, "hello")), false);
+    ASSERT_EQ(events.malformedRequests.size(), 1U) << "前提：头段被判畸形交回会话";
+    ASSERT_FALSE(connection->isBroken()) << "前提：畸形头本身不该带走连接";
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(std::string{}), true);
+
+    EXPECT_FALSE(connection->isBroken()) << "对端随后 FIN 被误判成截断帧：" << connection->connectionErrorReason();
 }
 
 TEST(Http3Connection, AppendingBodyAfterTheStreamFinishedVoidansThatWrite)
