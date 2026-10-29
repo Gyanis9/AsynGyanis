@@ -2046,7 +2046,8 @@ namespace AsynGyanis::Net
         response.setBody(reason);
         static_cast<void>(response.setHeader("content-type", kPlainTextContentType));
         submitResponse(streamId, response, false);
-        // 作答之后这条流上不再派发业务，也不留请求缓冲：连接层此刻只看不再解释，剩下的字节会直接还额度
+        // 作答之后这条流上不再派发业务，也不留请求缓冲：连接层此刻只看不再解释，剩下的字节每趟到达
+        // 都当场还额度，不会攒在读取器里等收尾
         dropRequest(streamId);
     }
 

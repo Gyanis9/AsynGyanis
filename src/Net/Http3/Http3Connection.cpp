@@ -567,6 +567,15 @@ namespace AsynGyanis::Net
             return;
         }
 
+        if (state.isHeadRejected && state.reader.has_value() && state.reader->pendingByteCount() != 0)
+        {
+            // 头段被判畸形之后本端不再解释这条流的帧，读取器里压着的后续帧字节随 reset 一起丢掉。
+            // 只还已解出的前缀的话，这些字节会一直停在缓冲里：连接级接收窗口只出不进，
+            // 几条「畸形头 + 完整正文 + 干净收尾」就能把它耗光，同连接上别的流再也收不到数据
+            creditDroppedReaderBytes(streamId, state);
+            state.reader->reset();
+        }
+
         creditConsumedBytes(streamId, state, dataPayloadByteCount);
 
         if (isEndStream && !state.isPeerFinished && !state.isAbandoned && !m_isBroken)

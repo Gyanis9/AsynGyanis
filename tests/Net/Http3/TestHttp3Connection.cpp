@@ -1788,15 +1788,26 @@ TEST(Http3Connection, MalformedHeadWithBodyEndingCleanlyKeepsTheConnectionAlive)
     auto          fields     = minimalRequestFields();
     fields.back().name       = "Accept"; // 大写：RFC 9114 §4.2 判畸形
     std::string       encoderBytes;
-    const std::string headerBlock = encodeSection(fields, encoderBytes);
+    const std::string headerBlock  = encodeSection(fields, encoderBytes);
+    const std::string headersFrame = makeFrame(0x01, headerBlock);
+    const std::string bodyFrame    = makeFrame(0x00, "hello");
 
     // 畸形头段与完整正文同一趟到达：本端判完头就停止解释，正文留在读取器里
-    connection->consumeStreamData(kRequestStreamId, bytesOfText(makeFrame(0x01, headerBlock) + makeFrame(0x00, "hello")), false);
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(headersFrame + bodyFrame), false);
     ASSERT_EQ(events.malformedRequests.size(), 1U) << "前提：头段被判畸形交回会话";
     ASSERT_FALSE(connection->isBroken()) << "前提：畸形头本身不该带走连接";
+
+    // 判过畸形之后迟到的正文同样当场还额度：攒在读取器里会一路漏到收尾
+    const std::string lateBodyFrame = makeFrame(0x00, "more");
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(lateBodyFrame), false);
+    EXPECT_EQ(transport.creditedOf(kRequestStreamId), headersFrame.size() + bodyFrame.size() + lateBodyFrame.size()) << "判过畸形之后迟到的正文没有归还接收窗口";
+
     connection->consumeStreamData(kRequestStreamId, bytesOfText(std::string{}), true);
 
     EXPECT_FALSE(connection->isBroken()) << "对端随后 FIN 被误判成截断帧：" << connection->connectionErrorReason();
+    // 停止解释之后正文那一段既不解也不交给上层，额度只能由连接层补还；留在读取器里就等于
+    // 让连接级接收窗口只出不进，几条这样的请求就能把整条连接卡死
+    EXPECT_EQ(transport.creditedOf(kRequestStreamId), headersFrame.size() + bodyFrame.size() + lateBodyFrame.size()) << "被判畸形的头段之后，正文那一截没有归还接收窗口";
 }
 
 TEST(Http3Connection, AppendingBodyAfterTheStreamFinishedVoidansThatWrite)

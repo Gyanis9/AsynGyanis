@@ -407,6 +407,8 @@ namespace AsynGyanis::Net
          * @brief 取尚未被 nextFrame() 消费的残余字节数
          * @details 这是「流干净收尾时最后一帧是否被截断」的唯一观测点：§7.1 要求收流时残余必须为 0，
          *          否则就是「最后一个帧是半截的」，连接层据此回 H3_FRAME_ERROR。
+         *          请求头段已被判畸形、本端停止解释该流时是刻意的例外：此时残余是后续的完整帧而非
+         *          半截帧，收尾判据跳过它，连接层改为在丢弃读取器之前把这些字节还给接收窗口。
          * @return std::size_t 残余字节数；0 表示缓冲里没有半成品
          */
         [[nodiscard]] std::size_t pendingByteCount() const noexcept;
