@@ -247,6 +247,17 @@ namespace AsynGyanis::Net
         return m_connectionErrorCode;
     }
 
+    std::size_t Http3Connection::retainedAbandonedStreamCount() const noexcept
+    {
+        return static_cast<std::size_t>(std::ranges::count_if(m_streams,
+                                                              [](const auto &item)
+                                                              {
+                                                                  const StreamState &state = item.second;
+                                                                  return state.isAbandoned &&
+                                                                         (state.reader.has_value() || state.validator != nullptr || state.responseValidator != nullptr);
+                                                              }));
+    }
+
     const std::string &Http3Connection::connectionErrorReason() const noexcept
     {
         return m_connectionErrorReason;
@@ -552,6 +563,13 @@ namespace AsynGyanis::Net
         std::size_t dataPayloadByteCount = 0;
         while (!m_isBroken && !state.isAbandoned && !state.isHeadRejected)
         {
+            // 帧类型先到、载荷后到时也要起算头段预算：等整帧收齐才报，字节滴送就绕过了这道时限
+            announcePendingHeaderFrame(streamId, state);
+            if (m_isBroken)
+            {
+                // 通告的回调收口了整条连接：帧不再读，额度与流表也不必再管
+                return;
+            }
             const auto nextFrame = state.reader->nextFrame();
             if (!nextFrame)
             {
@@ -568,6 +586,7 @@ namespace AsynGyanis::Net
             {
                 dataPayloadByteCount += bodyFrame->payload.size();
             }
+            const bool wasHeadersFrame = std::holds_alternative<Http3HeadersFrame>(frame);
             if (const auto handled = handleRequestFrame(streamId, state, frame); !handled)
             {
                 if (m_isBroken)
@@ -584,6 +603,11 @@ namespace AsynGyanis::Net
                 creditConsumedBytes(streamId, state, dataPayloadByteCount);
                 pruneAbandonedStream(streamId);
                 return;
+            }
+            if (wasHeadersFrame)
+            {
+                // 这一帧的通告位留给下一帧（尾段）：帧读取器已经推进到下一帧的起点
+                state.isHeaderFrameAnnounced = false;
             }
         }
 
@@ -602,6 +626,24 @@ namespace AsynGyanis::Net
         }
         // 此刻不再使用该流的引用：把处理中途被判定放弃的流在这里回收
         pruneAbandonedStream(streamId);
+    }
+
+    void Http3Connection::announcePendingHeaderFrame(const std::int64_t streamId, StreamState &state)
+    {
+        if (!state.reader.has_value() || state.isHeaderFrameAnnounced)
+        {
+            return;
+        }
+        const std::optional<std::uint64_t> pendingType = state.reader->pendingFrameType();
+        if (!pendingType.has_value() || *pendingType != static_cast<std::uint64_t>(Http3FrameType::Headers))
+        {
+            return;
+        }
+        state.isHeaderFrameAnnounced = true;
+        if (m_callbacks.onHeaderSectionStarted)
+        {
+            m_callbacks.onHeaderSectionStarted(streamId, state.isHeaderSectionSeen);
+        }
     }
 
     QpackStatus Http3Connection::handleRequestFrame(const std::int64_t streamId, StreamState &state, const Http3Frame &frame)
@@ -663,6 +705,11 @@ namespace AsynGyanis::Net
 
     QpackStatus Http3Connection::handleInboundHeadersFrame(const std::int64_t streamId, StreamState &state, const Http3HeadersFrame &headersFrame)
     {
+        if (state.isAbandoned)
+        {
+            // 头段开始的通告已经把这条流放弃了：编码后的头段是读取器缓冲上的视图，流都不要了，不必再解
+            return {};
+        }
         // 头段之后再来一个头段就是尾段（RFC 9114 §4.1）；正文开始之前只允许一个头段
         const bool isTrailers = state.isHeaderSectionSeen;
         if (isTrailers && state.isTrailersSeen)
@@ -673,16 +720,6 @@ namespace AsynGyanis::Net
         if (isTrailers)
         {
             state.isTrailersSeen = true;
-        }
-        // HEADERS 帧收齐、即将交给 QPACK：头段预算从这里起算，并按段报身份
-        if (m_callbacks.onHeaderSectionStarted)
-        {
-            m_callbacks.onHeaderSectionStarted(streamId, isTrailers);
-        }
-        if (state.isAbandoned)
-        {
-            // 回调放弃了这条流：编码后的头段是读取器缓冲上的视图，流都不再要了，也不必再解
-            return {};
         }
 
         std::vector<QpackHeaderField> &fields             = m_inboundFieldLines;

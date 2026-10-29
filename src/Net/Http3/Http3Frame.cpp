@@ -477,6 +477,21 @@ namespace AsynGyanis::Net
         m_stickyError.reset();
     }
 
+    std::optional<std::uint64_t> Http3FrameReader::pendingFrameType() const noexcept
+    {
+        if (m_stickyError.has_value() || m_consumedByteOffset >= m_buffer.size())
+        {
+            return std::nullopt;
+        }
+        const auto buffered = std::span<const std::uint8_t>(m_buffer).subspan(m_consumedByteOffset);
+        const auto decoded  = decodeQuicVariableLengthInteger(buffered);
+        if (!decoded.has_value())
+        {
+            return std::nullopt;
+        }
+        return decoded->value;
+    }
+
     std::size_t Http3FrameReader::pendingByteCount() const noexcept
     {
         return m_buffer.size() - m_consumedByteOffset;

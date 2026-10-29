@@ -397,6 +397,13 @@ namespace AsynGyanis::Net
         void reset() noexcept;
 
         /**
+         * @brief 取未消费前缀的帧类型
+         * @details 只解帧类型的变长整数，不要求长度与载荷到齐；类型本身还没收齐时返回空。
+         * @return std::optional<std::uint64_t> 帧类型；没有未消费字节或类型未收齐时为空
+         */
+        [[nodiscard]] std::optional<std::uint64_t> pendingFrameType() const noexcept;
+
+        /**
          * @brief 取尚未被 nextFrame() 消费的残余字节数
          * @details 这是「流干净收尾时最后一帧是否被截断」的唯一观测点：§7.1 要求收流时残余必须为 0，
          *          否则就是「最后一个帧是半截的」，连接层据此回 H3_FRAME_ERROR。

@@ -4502,6 +4502,41 @@ namespace AsynGyanis::Net
     }
 
     /**
+     * @brief 钉住：HEADERS 帧只送到类型字节，头段预算就要起算
+     * @details 帧读取器把半帧缓冲在内部；预算若等整帧收齐才起算，同一帧的字节滴送只受 readTimeout。
+     *          这里只喂 HEADERS 的类型字节 0x01，载荷与长度都没到。
+     */
+    TEST(Http3Session, HeaderBudgetStartsAtTheFirstByteOfTheHeadersFrame)
+    {
+        FakeStreamOpener                opener;
+        std::vector<CapturedStreamData> sentStreamData;
+        std::vector<AbortedStream>      abortedStreams;
+        const auto                      metrics = std::make_shared<HttpMetricsCollector>();
+        Http3Session                    session = makeSession(
+                opener, sentStreamData, nullptr, [&abortedStreams](const std::int64_t streamId, const std::uint64_t applicationErrorCode)
+                { abortedStreams.push_back(AbortedStream{streamId, applicationErrorCode}); }, metrics);
+
+        const auto limits            = std::make_shared<HttpServerLimits>();
+        limits->readTimeout          = std::chrono::seconds{60};
+        limits->requestHeaderTimeout = std::chrono::milliseconds{300};
+        session.setServerLimits(limits);
+
+        const std::uint8_t typeByte = 0x01;
+        session.onStreamData(kFirstRequestStreamId, std::span<const std::uint8_t>(&typeByte, 1), false);
+
+        ASSERT_FALSE(session.isBroken()) << "只到类型字节不该被判错";
+        ASSERT_FALSE(session.hasOutstandingWork()) << "半帧还不该产生请求记录";
+
+        session.expireStaleRequests(std::chrono::steady_clock::now() + std::chrono::seconds{5});
+
+        ASSERT_EQ(abortedStreams.size(), 1U) << "半帧 HEADERS 没有头段总时限：对端把一帧拆到 5 秒以上仍能占着流";
+        EXPECT_EQ(abortedStreams.front().streamId, kFirstRequestStreamId);
+        EXPECT_EQ(abortedStreams.front().applicationErrorCode, 0x010cU);
+        const HttpServerStats stats = metrics->snapshot();
+        EXPECT_EQ(stats.timeoutClosedCount, 1U) << "头段预算到期没进与读时限同一本账";
+    }
+
+    /**
      * @brief 正常收齐的 QPACK 头段：预算内不误杀，收齐之后预算即撤下
      * @details 头块只用静态表与字面量，交给会话时立刻解码成功。第一次把本拍推到 300 毫秒预算之内，
      *          第二次推到 5 秒之后：第二次仍不收口，才说明收齐那一刻已经撤下这条流的头段记账；

@@ -71,9 +71,11 @@ namespace AsynGyanis::Net
         struct Callbacks
         {
             /**
-             * @brief 一个 HEADERS 帧已经收齐、即将交给 QPACK 解码
+             * @brief 一个 HEADERS 帧的帧类型已经可读，即将交给 QPACK 解码
              * @param streamId 承载该头段的流
              * @param isTrailers 这一段是尾段还是头段：两段可以同时挂在解码器里，上层据此分段记账
+             * @note 通告时帧可能还没收齐：长度与载荷都还在缓冲里等后续字节，上层仍可照常起算时限。
+             *       同一个 HEADERS 帧只报一次，下一帧（尾段）到帧类型可读时才再报
              * @note QPACK 引用的动态表项尚未到达时，解码返回挂起，onHeaderField 不会触发；
              *       头段总时限的起点因此只能挂在本通知上，不能等第一个字段
              */
@@ -187,6 +189,14 @@ namespace AsynGyanis::Net
 
         /// 作废原因对应的线上错误码；未作废时为 H3_NO_ERROR
         [[nodiscard]] Http3ErrorCode connectionErrorCode() const noexcept;
+
+        /**
+         * @brief 取仍保留读取器或判定器的已放弃流数
+         * @details 放弃流时只有当前派发流会延迟到安全点释放；这个读数用来区分「墓碑还在」与
+         *          「读取器还挂着」。
+         * @return std::size_t 仍持有读取器或判定器的已放弃流数
+         */
+        [[nodiscard]] std::size_t retainedAbandonedStreamCount() const noexcept;
 
         /// 作废原因的中文文本，供日志与 QUIC 关闭帧使用
         [[nodiscard]] const std::string &connectionErrorReason() const noexcept;
@@ -353,6 +363,7 @@ namespace AsynGyanis::Net
             std::uint64_t                         declaredContentLengthByteCount{0};  ///< 头段声明的正文长度
             bool                                  hasContentLengthDeclaration{false}; ///< 头段是否声明了 content-length
             bool                                  isHeaderSectionSeen{false};         ///< 是否已收到过头段（DATA 必须排在它之后）
+            bool                                  isHeaderFrameAnnounced{false};      ///< 当前 HEADERS 帧是否已经报过 onHeaderSectionStarted
             /// 是否只收到过过渡响应（1xx）：它占不掉头段位，收尾时要据此把「一个段都没收到」与
             /// 「只收到招呼」分开说——两句文案指向的排查方向完全不同
             bool isInformationalSectionSeen{false};
@@ -399,13 +410,20 @@ namespace AsynGyanis::Net
         /// 处理请求流上的字节
         void consumeRequestStream(std::int64_t streamId, std::span<const std::uint8_t> data, bool isEndStream);
 
+        /**
+         * @brief 未消费前缀是 HEADERS 且本帧还没通告时，先报头段开始
+         * @param streamId 流号
+         * @param state 该流的帧交错状态
+         */
+        void announcePendingHeaderFrame(std::int64_t streamId, StreamState &state);
+
         /// 处理对端 QPACK 编码器流上的字节
         void consumeQpackEncoderStreamBytes(std::span<const std::uint8_t> data);
 
         /// 解出一个完整帧之后按流类型与交错规则处置；失败时已被处置，调用方只需停手
         QpackStatus handleRequestFrame(std::int64_t streamId, StreamState &state, const Http3Frame &frame);
 
-        /// 处置请求流上的一个 HEADERS 帧：判身份、报头段开始、解码，必要时当场交付
+        /// 处置请求流上的一个 HEADERS 帧：判身份、解码，必要时当场交付
         QpackStatus handleInboundHeadersFrame(std::int64_t streamId, StreamState &state, const Http3HeadersFrame &headersFrame);
 
         /// 处置对端控制流上的一个帧

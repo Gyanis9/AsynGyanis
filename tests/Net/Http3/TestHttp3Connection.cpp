@@ -1962,6 +1962,7 @@ TEST(Http3Connection, AbandoningTheStreamFromTheHeaderSectionStartedCallbackSkip
     {
         ASSERT_NE(connectionRaw, nullptr) << "构造函数不派发回调，指针在构造之后才赋值";
         connectionRaw->abandonInboundStream(streamId);
+        EXPECT_EQ(connectionRaw->retainedAbandonedStreamCount(), 1U) << "当前派发流的读取器必须留到安全点";
     };
     callbacks.onHeaderField = [&events](const std::int64_t streamId, const std::string_view name, const std::string_view value, const bool isTrailers)
     { events.headerFields.push_back(EventLog::HeaderField{.streamId = streamId, .name = std::string(name), .value = std::string(value), .isTrailers = isTrailers}); };
@@ -1996,6 +1997,7 @@ TEST(Http3Connection, AbandoningTheStreamFromTheHeaderSectionStartedCallbackSkip
     EXPECT_FALSE(connection->isBroken()) << "放弃一条流是本端的选择，不该牵连整条连接";
     // 读取器留到安全点才释放，因此这一趟已消化的字节仍能被量到并归还：丢掉就等于让对端的窗口一路漏
     EXPECT_EQ(transport.creditedOf(kRequestStreamId), headersFrame.size()) << "放弃流之后已消费的字节仍要还额度";
+    EXPECT_EQ(connection->retainedAbandonedStreamCount(), 0U) << "消费返回后读取器仍被留着";
 }
 
 /**
