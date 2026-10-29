@@ -39,7 +39,7 @@
     ],
     "src/Net/Http/Client/HttpClient.cpp": [
       273,
-      118
+      102
     ],
     "src/Net/Http/Client/HttpCookieJar.cpp": [
       104
@@ -67,8 +67,8 @@
       169
     ],
     "src/Net/Http2/Http2Connection.cpp": [
-      330,
-      120
+      327,
+      117
     ],
     "src/Net/Http2/Http2ConnectionFrames.cpp": [
       104
@@ -82,7 +82,10 @@
       138
     ],
     "src/Net/Http3/Http3ClientConnection.cpp": [
-      111
+      109
+    ],
+    "src/Net/Http3/Http3Connection.cpp": [
+      115
     ],
     "src/Net/Http3/Http3HeaderValidation.cpp": [
       165
@@ -106,7 +109,7 @@
     ],
     "src/Net/Quic/QuicConnectionCore.cpp": [
       148,
-      123
+      103
     ],
     "src/Net/Quic/Streams/QuicStreamLayer.cpp": [
       109
@@ -119,9 +122,6 @@
     ],
     "src/Net/WebSocket/PerMessageDeflate.cpp": [
       136
-    ],
-    "src/Net/WebSocket/WebSocketClient.cpp": [
-      106
     ],
     "src/Net/WebSocket/WebSocketFrame.cpp": [
       111
