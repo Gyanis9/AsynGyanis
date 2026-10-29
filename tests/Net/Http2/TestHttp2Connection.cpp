@@ -2378,7 +2378,7 @@ namespace AsynGyanis::Net
         EXPECT_FALSE(connection.pendingHeaderBlockStartedAt().has_value()) << "首个请求收完之后，首个请求头的预算必须撤下";
 
         const std::string secondHeaders = makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 3U, makeMinimalGetRequestBlock());
-        ASSERT_GT(secondHeaders.size(), std::size_t{4});
+        ASSERT_GT(secondHeaders.size(), std::size_t{4}) << "构造出来的 HEADERS 帧至少要有 4 字节可先喂";
         EXPECT_EQ(feed(connection, std::string_view(secondHeaders.data(), 4U)), Http2ConnectionFeedStatus::NeedMore) << "帧头只到 4 字节时本应继续等数据";
         EXPECT_TRUE(connection.pendingHeaderBlockStartedAt().has_value()) << "HEADERS 帧只到前 4 字节，头块预算也必须已经起算";
         EXPECT_EQ(connection.pendingHeaderBlockStreamId(), 0U) << "流号字节还没到，预算起点不能归属到任何流";
