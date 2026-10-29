@@ -644,6 +644,12 @@ namespace AsynGyanis::Net
                 state.isHeaderFrameAnnounced = false;
             }
         }
+        if (m_isBroken)
+        {
+            // 回调在处理某一帧时判死了整条连接，而它自己返回了成功：帧循环按条件退出，这里要把
+            // 收口方式补成 ConnectionBroken，否则调用方会把这一趟的额度还掉再往下走收尾判定
+            return RequestFrameDrainResult::ConnectionBroken;
+        }
         return RequestFrameDrainResult::Continue;
     }
 

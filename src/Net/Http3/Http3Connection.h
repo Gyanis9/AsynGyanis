@@ -353,9 +353,9 @@ namespace AsynGyanis::Net
         /// 请求流帧循环的收口方式
         enum class RequestFrameDrainResult
         {
-            Continue,         ///< 读完缓冲里的完整帧，继续走收尾判定
+            Continue,         ///< 帧循环正常收手：缓冲里没有完整帧，或流已被放弃/头段已被拒；state 仍有效，由调用方还额度并收尾
             ConnectionBroken, ///< 帧层或回调判死了连接
-            StreamAbandoned   ///< 回调放弃了当前流，状态已在安全点回收
+            StreamAbandoned   ///< 回调在处理某一帧时放弃了当前流，状态已由本函数回收
         };
 
         /// 一条对端流的帧交错状态（控制流与请求流共用同一形状）
@@ -421,8 +421,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 把读取器缓冲里的完整请求帧逐帧处理掉
-         * @details 回调放弃当前流时在这里还清本趟已消费的非载荷字节并回收状态；连接被判死时直接停手，
-         *          额度与流表都不再管。调用方按返回值决定还要不要走收尾判定
+         * @details 只有回调在处理某一帧时放弃当前流这一路会在此还清本趟已消费的非载荷字节并回收状态；
+         *          返回 StreamAbandoned 后 state 已失效，调用方不得再碰。帧层或回调判死连接时一律返回
+         *          ConnectionBroken，额度与流表都不再管；其余情况返回 Continue，state 仍有效，由调用方
+         *          还额度并继续判定收尾
          * @param streamId 流号
          * @param state 该流的帧交错状态
          * @param dataPayloadByteCount 本趟累计的 DATA 载荷字节数，跨帧累加给额度归还用

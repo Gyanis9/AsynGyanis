@@ -402,9 +402,10 @@ TEST(Http3Connection, UppercaseFieldNameMakesTheRequestHeadRejected)
 /**
  * @brief 请求正文出现在头段之前：H3_FRAME_UNEXPECTED 按 RFC 9114 §8.1 是连接错误
  * @details 帧位置失序之后同连接上的帧序判定已不可信，不能把错误降格成只结这条流；
- *          交上去的是连接级收口，流级重置事件一条都不该出现
+ *          交上去的是连接级收口，流级重置事件一条都不该出现；连接已作废，这一趟的额度归还也不必再做
  * @note 证伪：把 handleRequestFrame 里那一处改回 failStream，本条的 isBroken 与
- *       connectionClosures 判据立刻红
+ *       connectionClosures 判据立刻红；去掉 drainRequestFrames 循环尾的 m_isBroken 检查，
+ *       creditedOf 判据红（那一趟会把帧头 2 字节还回去）
  */
 TEST(Http3Connection, BodyBeforeHeadersBreaksTheConnection)
 {
@@ -419,6 +420,7 @@ TEST(Http3Connection, BodyBeforeHeadersBreaksTheConnection)
     ASSERT_EQ(events.connectionClosures.size(), 1u);
     EXPECT_NE(events.connectionClosures[0].second.find("头段之前"), std::string::npos);
     EXPECT_TRUE(events.streamsReset.empty()) << "连接错误不该再以流错误的形式报一遍";
+    EXPECT_EQ(transport.creditedOf(kRequestStreamId), 0U) << "连接已经判死，额度归还不再做";
 }
 
 TEST(Http3Connection, ContentLengthDisagreeingWithBodyEndsTheStreamAsMessageError)
