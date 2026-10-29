@@ -600,6 +600,18 @@ namespace AsynGyanis::Net
             // 尾段是头块之后的第二段字段：单独一份总预算，避免分块正文收完后退回只按读间隔计时
             const auto clearRequestTrailerDeadline = [&]() { hasRequestTrailerDeadline = false; };
 
+            // 解析推进到尾段时武装尾段预算：从进入它的那一刻起算，已在计时则不重起。
+            // 主读循环、流式派发的正文泵与排空循环都要经过这里，否则那两条路径只按读间隔计时；
+            // 时限为 0 表示关闭这项保护
+            const auto armRequestTrailerDeadline = [&]()
+            {
+                if (!hasRequestTrailerDeadline && parser.isReceivingTrailer() && limits.requestHeaderTimeout > std::chrono::milliseconds::zero())
+                {
+                    requestTrailerDeadline    = std::chrono::steady_clock::now() + limits.requestHeaderTimeout;
+                    hasRequestTrailerDeadline = true;
+                }
+            };
+
             // 读相位的截止时间：等新请求按空闲容忍度；请求已经开始则用 readTimeout，
             // 头预算或尾段预算在计时时再叠加各自的剩余量，取更早到期的那个
             const auto refreshReadPhaseDeadline = [&]()
@@ -966,18 +978,19 @@ namespace AsynGyanis::Net
                         }
                         windowLength = pumpRemaining;
                     }
+                    armRequestTrailerDeadline();
                     co_return true;
                 }
 
-                // 正文在途：时限按读超时（与主循环「本请求已开始」的相位一致）
-                connection.refreshIdleDeadline(limits.readTimeout);
+                // 正文在途：时限按读相位（readTimeout 的相邻读间隔，尾段另有总预算折进来）
+                refreshReadPhaseDeadline();
                 const ssize_t receivedLength = co_await readIntoWindow();
                 if (receivedLength <= 0)
                 {
                     co_return false;
                 }
                 windowLength = static_cast<std::size_t>(receivedLength);
-                connection.refreshIdleDeadline(limits.readTimeout);
+                refreshReadPhaseDeadline();
                 co_return true;
             };
 
@@ -1262,13 +1275,8 @@ namespace AsynGyanis::Net
                 {
                     clearRequestHeaderDeadline();
                 }
-                if (parser.isReceivingTrailer() && !hasRequestTrailerDeadline && limits.requestHeaderTimeout > std::chrono::milliseconds::zero())
-                {
-                    // 尾段是一段新的字段块：从进入它的那一刻另起一份总预算，
-                    // 否则分块正文收完之后只剩 readTimeout 的相邻读间隔
-                    hasRequestTrailerDeadline = true;
-                    requestTrailerDeadline    = std::chrono::steady_clock::now() + limits.requestHeaderTimeout;
-                }
+                // 进入尾段另起一份总预算：分块正文收完之后不能再退回只按读间隔计时
+                armRequestTrailerDeadline();
                 if (status == ParseStatus::Done)
                 {
                     clearRequestTrailerDeadline();
@@ -1385,7 +1393,9 @@ namespace AsynGyanis::Net
                             parser.discardBufferedBody();
                             if (windowLength == 0)
                             {
-                                connection.refreshIdleDeadline(limits.readTimeout);
+                                // 排空阶段同样按读相位计时：尾段的剩余预算要折进来，
+                                // 不能让一次成功读取把截止时间刷回完整的 readTimeout
+                                refreshReadPhaseDeadline();
                                 const ssize_t drainLength = co_await readIntoWindow();
                                 if (drainLength <= 0)
                                 {
@@ -1393,11 +1403,13 @@ namespace AsynGyanis::Net
                                     break;
                                 }
                                 windowLength = static_cast<std::size_t>(drainLength);
-                                connection.refreshIdleDeadline(limits.readTimeout);
+                                refreshReadPhaseDeadline();
                             }
 
                             const ParseStatus drainStatus   = parser.parse(receiveBuffer.data(), windowLength);
                             const std::size_t drainConsumed = parser.consumedByteCount();
+                            // 业务没读完正文时尾段在这里推进：到点即武装尾段预算，与主读循环同一份计时
+                            armRequestTrailerDeadline();
                             if (drainStatus == ParseStatus::NeedMore && drainConsumed == 0)
                             {
                                 throw Base::LogicException("HttpSession: 解析器未消费任何字节却要求更多输入，窗口无法推进");

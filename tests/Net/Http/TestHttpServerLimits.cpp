@@ -3,6 +3,8 @@
 //   二. 读超时：只发半条请求后静止，按 readTimeout 收口（idleTimeout 故意设得很长，证明起作用的是读超时）；
 //   三. 请求头总时限：头字节以远小于 readTimeout 的间隔滴入，仍按 requestHeaderTimeout 的总预算收口；
 //       反向守卫是头在预算内收齐后正文慢速到达——总预算此时已解除，响应必须照常完成；
+//       尾段另起一份同样的总预算：分块正文收完、尾段只发半行时按它收口，普通派发、流式派发的
+//       正文泵与排空三条路径都在内；
 //   四. 单连接请求上限：达到上限的那条响应带 Connection: close，其后连接关闭、新请求不再被服务；
 //   五. 写超时：本机无法覆盖——回环上把接收缓冲压到 8 KiB、响应体给到 8 MiB，整份响应仍在一次
 //       WSASend 里发完（Windows 回环不制造部分写，此前实测过），构造不出确定性的「写阻塞」。
@@ -216,7 +218,98 @@ namespace AsynGyanis::Net
         EXPECT_FALSE(client.waitForClosure(receivedText, std::chrono::milliseconds{150})) << "尾段预算之内就被提前收口";
         EXPECT_TRUE(client.waitForClosure(receivedText, std::chrono::seconds{3})) << "尾段只受 readTimeout 约束，500ms 预算没有生效";
         EXPECT_TRUE(receivedText.empty()) << "尾段预算到点收口时不该回任何字节：" << receivedText;
-        EXPECT_TRUE(fixture.awaitConnectionsDrained(kWaitTimeout));
+        EXPECT_TRUE(fixture.awaitConnectionsDrained(kWaitTimeout)) << "会话收口后未从连接管理器摘除";
+    }
+
+    /**
+     * @brief 钉住：流式路由不读正文时，排空路径里的尾段同样吃 requestHeaderTimeout 的总时限
+     * @details 流式派发后处理器一行正文都不读，剩余正文与尾段全部交给会话的排空循环。排空循环
+     *          若只按 readTimeout 刷新截止时间，已武装的尾段预算就不生效——这里正文一次送完、
+     *          尾段只发半行，收口必须落在 500ms 预算附近而不是 10 秒的 readTimeout 上。
+     */
+    TEST(HttpServerLimits, StreamingRouteDrainHoldsTrailerSectionUnderHeaderBudget)
+    {
+        HttpServerLimits limits;
+        limits.requestHeaderTimeout = std::chrono::milliseconds{500};
+        limits.idleTimeout          = std::chrono::seconds{10};
+        limits.readTimeout          = std::chrono::seconds{10};
+        limits.writeTimeout         = std::chrono::seconds{10};
+
+        // 流式路由的处理器不碰正文：正文与尾段都由会话排空
+        const RouteRegistrar registerDrainStreamRoute = [](Router &router, Core::EventLoop &)
+        {
+            router.postStreaming("/stream-trailer-drain",
+                                 [](HttpRequest &, HttpResponse &response) -> Core::Task<void>
+                                 {
+                                     response.setBody("drained");
+                                     co_return;
+                                 });
+        };
+
+        RunningHttpServerFixture fixture(limits, std::chrono::milliseconds{30}, SlowRouteOptions{}, registerDrainStreamRoute);
+        ASSERT_TRUE(fixture.awaitRunning(kWaitTimeout));
+        const std::uint16_t listeningPort = fixture.listeningPort();
+        ASSERT_NE(listeningPort, 0);
+
+        LoopbackClient client(listeningPort);
+        ASSERT_TRUE(client.isValid()) << "回环连接失败";
+        ASSERT_TRUE(client.sendText("POST /stream-trailer-drain HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nX-Checksum: ", kWaitTimeout))
+                << "正文与尾段前段未能写入";
+
+        std::string receivedText;
+        EXPECT_FALSE(client.waitForClosure(receivedText, std::chrono::milliseconds{150})) << "尾段预算之内就被提前收口";
+        EXPECT_TRUE(client.waitForClosure(receivedText, std::chrono::seconds{3})) << "排空路径只受 readTimeout 约束，500ms 尾段预算没有生效";
+        EXPECT_TRUE(receivedText.empty()) << "尾段预算到点收口时不该回任何字节：" << receivedText;
+        EXPECT_TRUE(fixture.awaitConnectionsDrained(kWaitTimeout)) << "会话收口后未从连接管理器摘除";
+    }
+
+    /**
+     * @brief 钉住：流式路由把正文读到底时，正文泵等待尾段的读同样吃 requestHeaderTimeout 的总时限
+     * @details 处理器一直拉到流终点，正文收完后泵要去等尾段补齐。泵若只按 readTimeout 刷新截止
+     *          时间，尾段预算就不生效——这里尾段只发半行，收口必须落在 500ms 预算附近。
+     */
+    TEST(HttpServerLimits, StreamingRouteBodyPumpHoldsTrailerSectionUnderHeaderBudget)
+    {
+        HttpServerLimits limits;
+        limits.requestHeaderTimeout = std::chrono::milliseconds{500};
+        limits.idleTimeout          = std::chrono::seconds{10};
+        limits.readTimeout          = std::chrono::seconds{10};
+        limits.writeTimeout         = std::chrono::seconds{10};
+
+        // 流式路由的处理器把正文读到底：正文收完后它仍要等尾段收齐才能拿到流终点
+        const RouteRegistrar registerPumpStreamRoute = [](Router &router, Core::EventLoop &)
+        {
+            router.postStreaming("/stream-trailer-pump",
+                                 [](HttpRequest &request, HttpResponse &response) -> Core::Task<void>
+                                 {
+                                     std::size_t receivedBytes = 0;
+                                     if (auto *body = request.bodyStream(); body != nullptr)
+                                     {
+                                         while (co_await body->readNext())
+                                         {
+                                             receivedBytes += body->chunk().size();
+                                         }
+                                     }
+                                     response.setBody("pumped=" + std::to_string(receivedBytes));
+                                     co_return;
+                                 });
+        };
+
+        RunningHttpServerFixture fixture(limits, std::chrono::milliseconds{30}, SlowRouteOptions{}, registerPumpStreamRoute);
+        ASSERT_TRUE(fixture.awaitRunning(kWaitTimeout));
+        const std::uint16_t listeningPort = fixture.listeningPort();
+        ASSERT_NE(listeningPort, 0);
+
+        LoopbackClient client(listeningPort);
+        ASSERT_TRUE(client.isValid()) << "回环连接失败";
+        ASSERT_TRUE(client.sendText("POST /stream-trailer-pump HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nX-Checksum: ", kWaitTimeout))
+                << "正文与尾段前段未能写入";
+
+        std::string receivedText;
+        EXPECT_FALSE(client.waitForClosure(receivedText, std::chrono::milliseconds{150})) << "尾段预算之内就被提前收口";
+        EXPECT_TRUE(client.waitForClosure(receivedText, std::chrono::seconds{3})) << "正文泵只受 readTimeout 约束，500ms 尾段预算没有生效";
+        EXPECT_TRUE(receivedText.empty()) << "尾段预算到点收口时不该回任何字节：" << receivedText;
+        EXPECT_TRUE(fixture.awaitConnectionsDrained(kWaitTimeout)) << "会话收口后未从连接管理器摘除";
     }
 
     /**
