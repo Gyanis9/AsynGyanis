@@ -1103,8 +1103,10 @@ namespace AsynGyanis::Net
      * @details 头列表大小的算式按 RFC 9113 §6.5.2：每项名长 + 值长 + 32。上限是本端策略，
      *          不是对端违规，因此与 CompressionError 分开。
      *          三段各钉一条「原因里点名的补救动作必须按得动」：`HpackDecoderLimits` 由
-     *          `Http2Connection` 在构造时拼出来，服务端没有任何入口改它，所以文案要报操作方真能拉的杆
-     *          （配置里的 `parser_limits.*` 与 `Http2ConnectionConfiguration::maximumHeaderListSize`），
+     *          `Http2Connection`（服务端）与 `Http2ClientConnection`（客户端）在构造时拼出来，
+     *          两边都没有直接改 `HpackDecoderLimits` 的公开入口，所以文案要报操作方真能拉的杆
+     *          （服务端配置里的 `parser_limits.*` 与 `Http2ConnectionConfiguration::maximumHeaderListSize`，
+     *          客户端的 `Http2ClientConnection::Config::maximumHeaderListByteCount`），
      *          报一个够不着的结构体名等于把人引去翻一份改不动的代码。
      */
     TEST(Hpack, RejectsHeaderListAndFieldLengthLimits)
