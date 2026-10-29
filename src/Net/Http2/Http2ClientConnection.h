@@ -369,7 +369,9 @@ namespace AsynGyanis::Net
         /// recordFields 为假表示「这段已被帧级判据判死」：解码照做（HPACK 是连接级状态，跳过就与对端
         /// 错位），但解出的字段一个都不落进响应记录（§8.1.1：Clients MUST NOT accept a malformed response）
         /// @return false 表示这段头块没有被接受：HPACK 解码失败（连接已判死），或最终响应之后又出现带
-        ///         :status 的头块（按 §8.1/§8.1.1 判成畸形响应，只结这条流，连接仍可用）
+        ///         :status 的头块（按 §8.1/§8.1.1 判成畸形响应，只结这条流，连接仍可用）。头列表越限
+        ///         同样只结这条流；不经 m_pendingStreams 登记的流没有响应记录可交，也不补 RST_STREAM，
+        ///         调用方按连接健康位区分要不要停手
         bool finishHeaderBlock(PendingStream &stream, bool recordFields);
 
         /**

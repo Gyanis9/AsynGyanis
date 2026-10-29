@@ -585,13 +585,15 @@ namespace AsynGyanis::Net
             }
             // 头列表越限只是这一条响应超出本端胃口：解码器已把整块解完，动态表仍与对端同步
             // （RFC 9113 §10.5.1 要求把头块处理完以保证连接状态一致），按流错误结掉这一条流即可，
-            // 连接留给别的流用。已经结过的流不再补第二枚复位
-            if (!stream.isReset)
+            // 连接留给别的流用。对端确实答过话，这一位到这里照样置上
+            stream.response.isAnyByteReceived = true;
+            // 本端没开过的流没有响应记录可交，也没有可复位的流：替它补一枚 RST_STREAM 只是噪声
+            if (m_pendingStreams.contains(stream.streamId) && !stream.isReset)
             {
                 stream.isReset               = true;
-                stream.response.errorMessage = std::format("流 {} 的响应头列表超过本端上限 {} 字节（Http2ClientConnection::Config::maximumHeaderListByteCount，"
-                                                           "随 SETTINGS_MAX_HEADER_LIST_SIZE 通告）：只结这一条流，连接留给别的流",
-                                                           stream.streamId, m_config.maximumHeaderListByteCount);
+                stream.response.errorMessage = std::format("流 {} 的响应头超出本端上限（头列表开关 Http2ClientConnection::Config::maximumHeaderListByteCount = {} 字节，"
+                                                           "随 SETTINGS_MAX_HEADER_LIST_SIZE 通告）：{}；只结这一条流，连接留给别的流",
+                                                           stream.streamId, m_config.maximumHeaderListByteCount, errorText);
                 appendOutgoing(encodeHttp2RstStreamFrame(Http2RstStreamPayload{.errorCode = Http2ErrorCode::EnhanceYourCalm}, stream.streamId));
             }
             return false;
@@ -776,7 +778,14 @@ namespace AsynGyanis::Net
             }
             PendingStream orphan;
             orphan.streamId = frame.header.streamId;
-            return appendHeaderBlockFragment(orphan, payload.headerBlockFragment) && finishHeaderBlock(orphan, true);
+            if (!appendHeaderBlockFragment(orphan, payload.headerBlockFragment))
+            {
+                return false; // 压缩片段越限是连接级失败，通路已判死
+            }
+            static_cast<void>(finishHeaderBlock(orphan, true));
+            // 越限只说明这条无人等待的响应超出本端胃口：不结流、不补复位，同批读入的后续帧照常处理。
+            // 解不开压缩上下文那一路已在 finishHeaderBlock 里判死连接，只有那时才该停手
+            return isHealthy();
         }
         PendingStream &stream = iterator->second;
         if (stream.isResponseComplete)

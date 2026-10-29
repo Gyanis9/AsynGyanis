@@ -615,6 +615,7 @@ namespace AsynGyanis::Net
             outcome.headers                    = response.headers;
             outcome.trailers                   = response.trailers;
             outcome.errorMessage               = response.errorMessage;
+            outcome.isAnyByteReceived          = response.isAnyByteReceived;
             outcome.isHealthyAtEnd             = connection->isHealthy();
             co_return;
         }
@@ -1866,6 +1867,7 @@ namespace AsynGyanis::Net
         EXPECT_EQ(outcome.statusCode, 0) << "头列表越限的响应不该带着状态码交回去";
         EXPECT_NE(outcome.errorMessage.find("头列表"), std::string::npos) << "失败原因要点名头列表越限，实际是：" << outcome.errorMessage;
         EXPECT_NE(outcome.errorMessage.find("1024"), std::string::npos) << "失败原因要点名配置的上限值，实际是：" << outcome.errorMessage;
+        EXPECT_TRUE(outcome.isAnyByteReceived) << "对端答过头块，这一位不该因为越限被抹掉";
 
         expectResetForStreamOne(received, Http2ErrorCode::EnhanceYourCalm);
         EXPECT_EQ(findFrame(received.frames, Http2FrameType::GoAway, false), nullptr) << "头列表越限只该结这一条流，不该交代 GOAWAY";
@@ -1874,10 +1876,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 钉住：头列表上限填 0 表示任何头字段都不许通过，不是不限
-     * @details 这个取值很容易被误读成「0 即关闭上限」。服务端侧的 SETTINGS_MAX_HEADER_LIST_SIZE
-     *          用 0 表示不约束，客户端的配置字段却按「允许通过的字节数」定义：填 0 时连一条
-     *          `:status: 200`（名长 + 值长 + 32）都过不去。这里用一条最普通的响应验证它当场被拒，
-     *          连接照样健康——与越限同一处置，只结这条流。
+     * @details 这个取值很容易被误读成「0 即关闭上限」。客户端的配置字段按「允许通过的字节数」定义：
+     *          填 0 时连一条 `:status: 200`（名长 + 值长 + 32）都过不去。这里用一条最普通的响应验证
+     *          它当场被拒，连接照样健康——与越限同一处置，只结这条流。服务端侧的同类配置不接受 0，
+     *          传入即抛异常，两端对 0 的解读也不是「不限」。
      */
     TEST(Http2ClientConnection, TreatsAZeroHeaderListLimitAsRejectingEveryField)
     {
@@ -1900,9 +1902,79 @@ namespace AsynGyanis::Net
         ASSERT_TRUE(outcome.isStarted);
         EXPECT_EQ(outcome.statusCode, 0) << "上限为 0 时连 :status 都不该交回来";
         EXPECT_NE(outcome.errorMessage.find("头列表"), std::string::npos) << "失败原因要点名头列表越限，实际是：" << outcome.errorMessage;
+        EXPECT_TRUE(outcome.isAnyByteReceived) << "对端答过头块，这一位不该因为越限被抹掉";
         expectResetForStreamOne(received, Http2ErrorCode::EnhanceYourCalm);
         EXPECT_EQ(findFrame(received.frames, Http2FrameType::GoAway, false), nullptr) << "上限为 0 不是连接级错误";
         EXPECT_TRUE(outcome.isHealthyAtEnd) << "上限为 0 只拒响应，连接仍可复用";
+    }
+
+    /**
+     * @brief 钉住：单条头值越限时，失败原因要带解码器给出的那一条，而不是只指头列表开关
+     * @details 头列表上限保持出厂 64 KiB，对端发一个 9 KiB 的头值：越的是解码器的单条头值上限
+     *          （8 KiB），与头列表开关无关。失败原因必须带上解码器的原文，否则排查会去调
+     *          `maximumHeaderListByteCount`，调了也没用。
+     */
+    TEST(Http2ClientConnection, NamesTheFieldLengthLimitWhenASingleHeaderValueIsTooLong)
+    {
+        Core::EventLoop loop;
+        int             clientDescriptor = -1;
+        int             peerDescriptor   = -1;
+        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor)) << "无法创建套接字对";
+
+        PeerFrames            received;
+        std::string           prefaceText;
+        HeaderBlockRunOutcome outcome;
+        // 具名变量而不是临时量：协程帧只拷视图，临时 std::string 在调用表达式结束时就没了
+        const std::string oversizedHeaderValue(9U * 1024U, 'x');
+        auto              peerWork   = runScriptedPeer(loop, TcpStream(Core::AsyncSocket(loop, peerDescriptor)), received, prefaceText, oversizedHeaderValue);
+        auto              clientWork = runScriptedClientWithConfig(loop, TcpStream(Core::AsyncSocket(loop, clientDescriptor)), Http2ClientConnection::Config{}, outcome);
+        static_cast<void>(peerWork.handle().resume());
+        static_cast<void>(clientWork.handle().resume());
+        loop.run();
+
+        ASSERT_TRUE(outcome.isStarted);
+        EXPECT_EQ(outcome.statusCode, 0) << "越限的响应不该带着状态码交回去";
+        EXPECT_NE(outcome.errorMessage.find("maximum_header_field_value_length"), std::string::npos)
+                << "失败原因没有带上解码器点名的单条上限，排查会被引到头列表开关上：" << outcome.errorMessage;
+        expectResetForStreamOne(received, Http2ErrorCode::EnhanceYourCalm);
+        EXPECT_EQ(findFrame(received.frames, Http2FrameType::GoAway, false), nullptr) << "单条头值越限只是这条流的胃口问题";
+        EXPECT_TRUE(outcome.isHealthyAtEnd) << "单条头值越限不该判死连接";
+    }
+
+    /**
+     * @brief 钉住：本端没开过的流回来一段越限头块时，既不复位它，也不丢同批读入的响应
+     * @details 对端在一段脚本里先发流 3（本端从未开过）的越限头块，紧接着发流 1 的正常响应。
+     *          孤儿流的越限只该影响它自己：本端没有它的响应记录，也没有可复位的流，不能补一枚
+     *          RST_STREAM；处理完它还得继续解同一批字节，否则流 1 的响应被整段丢掉，请求只能等超时。
+     */
+    TEST(Http2ClientConnection, KeepsLaterFramesAfterAnOverLimitHeaderBlockOnAnUnopenedStream)
+    {
+        Core::EventLoop loop;
+        int             clientDescriptor = -1;
+        int             peerDescriptor   = -1;
+        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor)) << "无法创建套接字对";
+
+        PeerFrames                    received;
+        HeaderBlockRunOutcome         outcome;
+        Http2ClientConnection::Config config;
+        config.maximumHeaderListByteCount = 1024;
+        HpackEncoder      peerEncoder;
+        const std::string orphanBlock   = peerEncoder.encode({HpackHeaderField{":status", "200"}, HpackHeaderField{"x-padded", std::string(2048, 'x')}});
+        const std::string responseBlock = peerEncoder.encode({HpackHeaderField{":status", "200"}});
+        const std::string script        = makeFrame(Http2FrameType::Headers, static_cast<std::uint8_t>(kHttp2FlagEndHeaders | kHttp2FlagEndStream), 3U, orphanBlock) +
+                                          makeFrame(Http2FrameType::Headers, static_cast<std::uint8_t>(kHttp2FlagEndHeaders | kHttp2FlagEndStream), 1U, responseBlock);
+        auto              peerWork      = runAnsweringPeer(loop, TcpStream(Core::AsyncSocket(loop, peerDescriptor)), received, script);
+        auto              clientWork    = runScriptedClientWithConfig(loop, TcpStream(Core::AsyncSocket(loop, clientDescriptor)), config, outcome);
+        static_cast<void>(peerWork.handle().resume());
+        static_cast<void>(clientWork.handle().resume());
+        loop.run();
+
+        ASSERT_TRUE(outcome.isStarted);
+        EXPECT_EQ(outcome.statusCode, 200) << "孤儿流之后同批读入的响应被丢掉，请求没拿到应答：" << outcome.errorMessage;
+        EXPECT_TRUE(outcome.isHealthyAtEnd) << "孤儿流的越限不该判死连接";
+        EXPECT_EQ(findFrame(received.frames, Http2FrameType::GoAway, false), nullptr) << "孤儿流越限不是连接级错误";
+        EXPECT_FALSE(std::ranges::any_of(received.frames, [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::RstStream && frame.header.streamId == 3U; }))
+                << "本端给一条没开过的流回了 RST_STREAM";
     }
 
     /**
