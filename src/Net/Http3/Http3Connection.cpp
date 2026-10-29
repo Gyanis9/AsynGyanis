@@ -567,6 +567,11 @@ namespace AsynGyanis::Net
             return;
         }
 
+        // 先按读取器进度归还已解出的前缀：DATA 载荷的窗口归上层，连接层这一笔只还非载荷字节。
+        // 顺序反过来时，下面丢弃读取器会把这一趟已解出却尚未记账的正文载荷一起算进「未记账」，
+        // 而它到达时已交给上层还过一次，两笔叠成两次
+        creditConsumedBytes(streamId, state, dataPayloadByteCount);
+
         if (state.isHeadRejected && state.reader.has_value() && state.reader->pendingByteCount() != 0)
         {
             // 头段被判畸形之后本端不再解释这条流的帧，读取器里压着的后续帧字节随 reset 一起丢掉。
@@ -575,8 +580,6 @@ namespace AsynGyanis::Net
             creditDroppedReaderBytes(streamId, state);
             state.reader->reset();
         }
-
-        creditConsumedBytes(streamId, state, dataPayloadByteCount);
 
         if (isEndStream && !state.isPeerFinished && !state.isAbandoned && !m_isBroken)
         {

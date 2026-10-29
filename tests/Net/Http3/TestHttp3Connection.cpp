@@ -1775,10 +1775,11 @@ TEST(Http3Connection, PeerCancellationCreditsTheBufferedReaderBytes)
 
 /**
  * @brief 头段已判畸形时，对端补完正文再 FIN 不算截断：连接要留着把 400 送出去
- * @details 头段被判畸形后本端停止解释这条流，读取器里剩下的是有意不解的后续帧。RFC 9114 §7.1
- *          的截断判据针对本端确实在解、却没解完的最后一帧；把已停止解释的余量也算进去，
- *          畸形头加正文这类请求就会把整条连接带走，而会话已经备好了 400。
- * @note 证伪：去掉收尾残余检查里的 isHeadRejected 排除，本条在连接被误判处红。
+ * @details 头段被判畸形后本端停止解释这条流，读取器里压着的后续字节当场丢弃并补还接收窗口。
+ *          RFC 9114 §7.1 的截断判据针对本端确实在解、却没解完的最后一帧；这条流已经不再解释，
+ *          收尾时按它判截断就会把整条连接带走，而会话已经备好了 400。
+ * @note 收尾残余检查里的 isHeadRejected 排除如今是防御性的：判过畸形之后每一趟都会重置读取器，
+ *       FIN 那一趟的残余恒为 0。本条钉的是「畸形头 + 干净收尾」不会被误判成截断帧。
  */
 TEST(Http3Connection, MalformedHeadWithBodyEndingCleanlyKeepsTheConnectionAlive)
 {
@@ -1792,7 +1793,7 @@ TEST(Http3Connection, MalformedHeadWithBodyEndingCleanlyKeepsTheConnectionAlive)
     const std::string headersFrame = makeFrame(0x01, headerBlock);
     const std::string bodyFrame    = makeFrame(0x00, "hello");
 
-    // 畸形头段与完整正文同一趟到达：本端判完头就停止解释，正文留在读取器里
+    // 畸形头段与完整正文同一趟到达：本端判完头就停止解释，正文随读取器一起丢弃并当场还额度
     connection->consumeStreamData(kRequestStreamId, bytesOfText(headersFrame + bodyFrame), false);
     ASSERT_EQ(events.malformedRequests.size(), 1U) << "前提：头段被判畸形交回会话";
     ASSERT_FALSE(connection->isBroken()) << "前提：畸形头本身不该带走连接";
@@ -1808,6 +1809,37 @@ TEST(Http3Connection, MalformedHeadWithBodyEndingCleanlyKeepsTheConnectionAlive)
     // 停止解释之后正文那一段既不解也不交给上层，额度只能由连接层补还；留在读取器里就等于
     // 让连接级接收窗口只出不进，几条这样的请求就能把整条连接卡死
     EXPECT_EQ(transport.creditedOf(kRequestStreamId), headersFrame.size() + bodyFrame.size() + lateBodyFrame.size()) << "被判畸形的头段之后，正文那一截没有归还接收窗口";
+}
+
+/**
+ * @brief 同一趟里先解出正文、再遇到畸形尾段时，正文载荷只由上层归还一次
+ * @details 头段、正文与畸形尾段在同一趟到达，读取器末尾还压着半个帧的字节。头段被判畸形之后，
+ *          尾随字节要随读取器丢弃并补还窗口；若补还排在按读取器进度归还之前，连接层会把正文载荷
+ *          也当成「没记账的缓冲」再还一遍，而上层在正文到达时已经为它还过一次。
+ *          这条用例按「已喂入字节减去正文载荷」钉住连接层的账，连接本身要留着。
+ * @note 证伪：把丢弃补还挪到 creditConsumedBytes 之前，creditedOf 会落到已喂入的全部字节。
+ */
+TEST(Http3Connection, MalformedTrailerAfterBodyCreditsTheConsumedPrefixOnce)
+{
+    FakeTransport transport;
+    EventLog      events;
+    auto          connection = makeConnection(transport, events);
+
+    std::string       encoderBytes;
+    const std::string headersFrame = makeFrame(0x01, encodeSection(minimalRequestFields(), encoderBytes));
+    const std::string bodyPayload  = "hello";
+    const std::string bodyFrame    = makeFrame(0x00, bodyPayload);
+    // 尾段带大写字段名：RFC 9114 §4.2 判畸形，本端在这一帧之后停止解释这条流
+    const std::string trailerFrame    = makeFrame(0x01, encodeSection({QpackHeaderField{"Accept", "*/*"}}, encoderBytes));
+    const std::string trailingPartial = std::string(1, static_cast<char>(0x01));
+    const std::string batch           = headersFrame + bodyFrame + trailerFrame + trailingPartial;
+
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(batch), false);
+
+    ASSERT_EQ(events.malformedRequests.size(), 1U) << "前提：畸形尾段交回会话";
+    ASSERT_EQ(events.bodyBytes, bodyPayload) << "前提：正文已交给上层，窗口归上层归还";
+    ASSERT_FALSE(connection->isBroken()) << "前提：畸形尾段本身不该带走连接";
+    EXPECT_EQ(transport.creditedOf(kRequestStreamId), batch.size() - bodyPayload.size()) << "连接层把正文载荷再还了一次：它只该补还读取器里被丢弃的字节，正文的窗口归上层";
 }
 
 TEST(Http3Connection, AppendingBodyAfterTheStreamFinishedVoidansThatWrite)
