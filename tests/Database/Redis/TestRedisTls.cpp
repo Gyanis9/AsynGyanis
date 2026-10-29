@@ -81,8 +81,9 @@ namespace AsynGyanis::Database
 
         /**
          * @brief TLS 终止器：accept 密文连接 → 服务端握手 → 与真 Redis 之间双向拼字节
-         * @details 只服务本文件的用例（串行连接，逐个处理）；握手失败按「本连接作废」处置并计数，
-         *          负向用例正是靠「客户端拒了证书 → 终止器这边也握不成」这条链收场。
+         * @details 只服务本文件的用例（串行连接，逐个处理）；服务端握手失败按「本连接作废」处置并计数。
+         *          证书链与主机名类负向用例靠「客户端在握手内拒证书 → 终止器这边也握不成」收场；
+         *          REVOKED 那条不同：服务端握手成功，客户端在 SSL_connect 收尾校验装订后才拒绝并先关连接。
          *          只握手模式只终止 TLS、不连上游，供不依赖真机服务的判据使用
          */
         class TlsTerminatingRedisProxy
@@ -128,7 +129,8 @@ namespace AsynGyanis::Database
                 return m_acceptedCount.load(std::memory_order_acquire);
             }
 
-            /// 服务端侧握手失败的连接数（负向用例之外若不为 0，说明有握手在服务端也失败了，供排障）
+            /// 服务端侧握手失败的连接数（证书链与主机名类负向用例会加一；REVOKED 在客户端握手收尾才被拒，
+            /// 服务端握手已成功，这里不计数；其余用例若不为 0，说明有握手在服务端也失败了，供排障）
             [[nodiscard]] std::size_t handshakeFailureCount() const noexcept
             {
                 return m_handshakeFailureCount.load(std::memory_order_acquire);
@@ -230,7 +232,7 @@ namespace AsynGyanis::Database
                 }
                 if (SSL_accept(ssl) != 1)
                 {
-                    // 握手失败（负向用例里客户端拒了证书就是这条）：本连接作废，原因记账供排障
+                    // 握手失败（证书链与主机名类负向用例里客户端在握手内拒证书就是这条）：本连接作废，原因记账供排障
                     m_handshakeFailureCount.fetch_add(1, std::memory_order_acq_rel);
                     char reason[256]{};
                     ERR_error_string_n(ERR_get_error(), reason, sizeof(reason));
@@ -587,6 +589,7 @@ namespace AsynGyanis::Database
         RedisConnection connection(configuration);
         EXPECT_FALSE(connection.connect()) << "吊销装订被当成了有效连接";
         EXPECT_NE(connection.lastError().find("OCSP"), std::string::npos) << connection.lastError();
+        EXPECT_NE(connection.lastError().find("REVOKED"), std::string::npos) << connection.lastError();
     }
 
     /**
