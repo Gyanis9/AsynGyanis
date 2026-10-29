@@ -22,11 +22,11 @@ namespace AsynGyanis::Net
      * @details 会话把对应时限刷进连接的空闲截止时间，清扫协程按固定节拍检查并关闭超期连接，因此实际超时是
      *          「时限 + 清扫间隔」量级；取值 0 一律表示关闭该项保护。readTimeout 与 nginx 的
      *          client_body_timeout 同义：约束相邻两次成功读取的间隔而非读总时长。时限与相位的对应：等新请求
-     *          与帧间用 idleTimeout、收请求头用 requestHeaderTimeout 总预算与 readTimeout 间隔、收正文用
-     *          readTimeout、处理器运行与发送响应用 writeTimeout。
+     *          与帧间用 idleTimeout、收请求头用 requestHeaderTimeout 总预算与 readTimeout 间隔（h1 的尾段
+     *          另起一份同样的总预算）、收正文用 readTimeout、处理器运行与发送响应用 writeTimeout。
      * @note 空闲、读、写三项时限由两条 TCP 通道（HTTP/1 与 HTTP/2）消费；requestHeaderTimeout 三条通道都执行
      *       （h1 在会话读循环，头部块与尾段各起一份预算；h2 在连接层，从 HEADERS 帧首字节或连接协商完成起算；
-     *       h3 在头段收齐后）。HTTP/3 的空闲不在这把钟上：那条通道由 QUIC 传输层的 max_idle_timeout 收口
+     *       h3 从 HEADERS 类型字节起算）。HTTP/3 的空闲不在这把钟上：那条通道由 QUIC 传输层的 max_idle_timeout 收口
      *       （`QuicServer::Configuration::idleTimeout`），收的是整条连接，隧道里的 WebSocket 帧间空闲也归它兜
      *       ——两处默认值不同（75 秒与 30 秒）是刻意的。
      * @note 会话按 shared_ptr 只读共享一份配置；要改配置请走 HttpServer::setLimits()，
@@ -62,9 +62,8 @@ namespace AsynGyanis::Net
         /// 启用会挡掉「写临时文件 + rename」这种常规发布方式（HttpServer 在建静态配置时降级并记一条 INFO）
         std::size_t maximumMappedStaticFiles{64};
 
-        /// 从一条请求的首字节到请求头收齐的总预算；0 表示关闭。
-        /// h2 从 HEADERS 帧的前 4 个字节（3 字节长度 + 类型）起算；协商完成后还没有任何 HEADERS 时从连接进入 Open 起算；
-        /// h1 的尾段是头部块之后的另一段字段块，另起一份同样的预算。
+        /// h1 从本条请求首字节到头部收齐，尾段另起一份同样的预算；h2 从 HEADERS 帧首字节起算，
+        /// 首个请求从连接进入 Open 起算；h3 从 HEADERS 类型字节起算；0 表示关闭。
         /// 正文总时限不在这里：慢速大上传会被误杀，正文由 readTimeout、大小上限与连接限额兜底
         std::chrono::milliseconds requestHeaderTimeout{std::chrono::seconds(30)};
 

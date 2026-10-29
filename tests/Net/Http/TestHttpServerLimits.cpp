@@ -190,6 +190,36 @@ namespace AsynGyanis::Net
     }
 
     /**
+     * @brief 钉住：分块正文收完之后，尾段也受 requestHeaderTimeout 的总时限
+     * @details 头部块收齐时预算撤下，正文按 readTimeout 的相邻读间隔走；但尾段是一段新的字段块，
+     *          不能退回只按 readTimeout 计时。这里正文一次送完，尾段只发半行就停住。
+     */
+    TEST(HttpServerLimits, TrailerSectionIsClosedAfterRequestHeaderTimeout)
+    {
+        HttpServerLimits limits;
+        limits.requestHeaderTimeout = std::chrono::milliseconds{500};
+        limits.idleTimeout          = std::chrono::seconds{10};
+        limits.readTimeout          = std::chrono::seconds{10};
+        limits.writeTimeout         = std::chrono::seconds{10};
+
+        RunningHttpServerFixture fixture(limits, std::chrono::milliseconds{30});
+        ASSERT_TRUE(fixture.awaitRunning(kWaitTimeout));
+        const std::uint16_t listeningPort = fixture.listeningPort();
+        ASSERT_NE(listeningPort, 0);
+
+        LoopbackClient client(listeningPort);
+        ASSERT_TRUE(client.isValid()) << "回环连接失败";
+        ASSERT_TRUE(client.sendText("POST /trailer-slow HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nX-Checksum: ", kWaitTimeout))
+                << "正文与尾段前段未能写入";
+
+        std::string receivedText;
+        EXPECT_FALSE(client.waitForClosure(receivedText, std::chrono::milliseconds{150})) << "尾段预算之内就被提前收口";
+        EXPECT_TRUE(client.waitForClosure(receivedText, std::chrono::seconds{3})) << "尾段只受 readTimeout 约束，500ms 预算没有生效";
+        EXPECT_TRUE(receivedText.empty()) << "尾段预算到点收口时不该回任何字节：" << receivedText;
+        EXPECT_TRUE(fixture.awaitConnectionsDrained(kWaitTimeout));
+    }
+
+    /**
      * @brief 处理器运行超过 readTimeout（但没超过 writeTimeout）时，连接不被清扫掐掉
      * @details 处理器相位既不读也不写，此前沿用的是最后一次读刷出的 readTimeout——慢处理器会被
      *          当成空闲连接收口，客户端拿不到任何响应（连 504 都没有）。现在该相位按 writeTimeout

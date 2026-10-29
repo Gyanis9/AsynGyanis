@@ -147,6 +147,12 @@ namespace AsynGyanis::Net
         [[nodiscard]] bool isHeaderBlockComplete() const noexcept;
 
         /**
+         * @brief 检查是否正在收 trailer 段
+         * @return true 分块正文已结束、正在收 trailer 字段或等待收尾空行
+         */
+        [[nodiscard]] bool isReceivingTrailer() const noexcept;
+
+        /**
          * @brief 流式派发判定用的方法与 URI 读数（解析进度读数，不触发提交）
          * @details 请求行解析完成后即可读。提交之前 request() 仍是空壳，因此派发判定
          *          经这里取方法与本 URI，避免为所有请求提前破坏「空壳到 Done」的契约。

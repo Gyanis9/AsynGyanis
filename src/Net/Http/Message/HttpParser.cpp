@@ -268,6 +268,11 @@ namespace AsynGyanis::Net
         return m_stage == Stage::Body || m_stage == Stage::ChunkSize || m_stage == Stage::ChunkData || m_stage == Stage::ChunkDataTerminator || m_stage == Stage::Trailer;
     }
 
+    bool HttpParser::isReceivingTrailer() const noexcept
+    {
+        return m_stage == Stage::Trailer;
+    }
+
     std::string_view HttpParser::uri() const noexcept
     {
         return m_uri;

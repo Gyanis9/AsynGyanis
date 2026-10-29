@@ -580,6 +580,9 @@ namespace AsynGyanis::Net
             // 因为同一个循环同时服务明文与 TLS 两条通道，而预算只属于当前这条连接
             std::chrono::steady_clock::time_point requestHeaderDeadline{};
             bool                                  hasRequestHeaderDeadline{false};
+            // 尾段预算：进入 trailer 段时另起一份，报文收齐或本条报文收口时清除
+            std::chrono::steady_clock::time_point requestTrailerDeadline{};
+            bool                                  hasRequestTrailerDeadline{false};
 
             // 首字节到达时武装头预算；时限为 0 表示关闭这项保护
             const auto armRequestHeaderDeadline = [&]()
@@ -594,8 +597,11 @@ namespace AsynGyanis::Net
             // 本条报文收尾时清预算：头部块收齐、无正文 Done、应答后的流水线复位与解析错误收口都走这里；连接因读失败等结束靠协程帧销毁，不经过它
             const auto clearRequestHeaderDeadline = [&]() { hasRequestHeaderDeadline = false; };
 
+            // 尾段是头块之后的第二段字段：单独一份总预算，避免分块正文收完后退回只按读间隔计时
+            const auto clearRequestTrailerDeadline = [&]() { hasRequestTrailerDeadline = false; };
+
             // 读相位的截止时间：等新请求按空闲容忍度；请求已经开始则用 readTimeout，
-            // 头部未收齐时再叠加总预算的剩余量，两者取更早到期的那个
+            // 头预算或尾段预算在计时时再叠加各自的剩余量，取更早到期的那个
             const auto refreshReadPhaseDeadline = [&]()
             {
                 if (!isRequestInProgress)
@@ -615,6 +621,15 @@ namespace AsynGyanis::Net
                     }
                     // readTimeout 为 0 表示读超时关闭，此时只由头预算约束
                     phaseTimeout = phaseTimeout > std::chrono::milliseconds::zero() ? std::min(phaseTimeout, headerRemaining) : headerRemaining;
+                }
+                if (hasRequestTrailerDeadline)
+                {
+                    std::chrono::milliseconds trailerRemaining = std::chrono::duration_cast<std::chrono::milliseconds>(requestTrailerDeadline - std::chrono::steady_clock::now());
+                    if (trailerRemaining <= std::chrono::milliseconds::zero())
+                    {
+                        trailerRemaining = std::chrono::milliseconds{1};
+                    }
+                    phaseTimeout = phaseTimeout > std::chrono::milliseconds::zero() ? std::min(phaseTimeout, trailerRemaining) : trailerRemaining;
                 }
                 connection.refreshIdleDeadline(phaseTimeout);
             };
@@ -1188,6 +1203,7 @@ namespace AsynGyanis::Net
                 // 按空闲容忍度计时；若有流水线余字节，下一轮开头会按「请求进行中」复位并武装新的头预算
                 isRequestInProgress = false;
                 clearRequestHeaderDeadline();
+                clearRequestTrailerDeadline();
                 co_return keepAlive;
             };
 
@@ -1245,6 +1261,17 @@ namespace AsynGyanis::Net
                 } else if (status == ParseStatus::Done)
                 {
                     clearRequestHeaderDeadline();
+                }
+                if (parser.isReceivingTrailer() && !hasRequestTrailerDeadline && limits.requestHeaderTimeout > std::chrono::milliseconds::zero())
+                {
+                    // 尾段是一段新的字段块：从进入它的那一刻另起一份总预算，
+                    // 否则分块正文收完之后只剩 readTimeout 的相邻读间隔
+                    hasRequestTrailerDeadline = true;
+                    requestTrailerDeadline    = std::chrono::steady_clock::now() + limits.requestHeaderTimeout;
+                }
+                if (status == ParseStatus::Done)
+                {
+                    clearRequestTrailerDeadline();
                 }
 
                 // 契约：NeedMore 意味着本段输入已被全部消费。若一个字节都没消费却还要更多，
@@ -1423,6 +1450,7 @@ namespace AsynGyanis::Net
                     // 断开之前显式复位：把粘滞错误态与半成品请求一起清掉，
                     // 万一上层复用同一个解析器对象（例如把会话挪作他用），也不会读到脏请求
                     clearRequestHeaderDeadline();
+                    clearRequestTrailerDeadline();
                     parser.reset();
                     co_return;
                 }
