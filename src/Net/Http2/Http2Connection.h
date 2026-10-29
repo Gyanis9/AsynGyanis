@@ -415,20 +415,21 @@ namespace AsynGyanis::Net
         [[nodiscard]] std::chrono::steady_clock::time_point lastSettingsSentTime() const noexcept;
 
         /**
-         * @brief 取当前正在拼接的头块（HEADERS 已到、END_HEADERS 未到）的起始时刻
+         * @brief 取当前请求头预算的绝对起始时刻
          *
          * @details 头块总时限要从 HEADERS 的到达时刻起算，而不是从最近一次读取起算：逐帧慢速的
          *          CONTINUATION 每来一段都会刷新上层按读取间隔设的读超时，只有绝对起点能约束总时长。
-         *          起点覆盖三种情形：头块正在拼接、HEADERS 帧本身只到一部分字节、连接已进入 Open
+         *          起点覆盖三种情形：头块正在拼接、HEADERS 帧本身只到一部分字节、连接已协商完成
          *          但还没收到过任何 HEADERS（首个请求头的预算从这一刻起算）。
          * @return std::optional<std::chrono::steady_clock::time_point> 起始时刻；三种情形都不成立时为空
          */
         [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> pendingHeaderBlockStartedAt() const noexcept;
 
         /**
-         * @brief 取当前正在拼接的头块所属的流号
-         * @return std::uint32_t 流号；没有正在拼接的头块时为 0（对端流号非 0，0 不可能是合法取值）。
-         *         半帧 HEADERS 的帧头还没到齐时同样返回 0
+         * @brief 取当前请求头预算归属的流号
+         * @details 头块拼接态与半帧 HEADERS 各按自己的帧报出流号；首个请求头尚未出现时不归属任何流。
+         * @return std::uint32_t 流号；没有可归属的头块或半帧、以及半帧 HEADERS 的帧头还没到齐时为 0
+         *         （对端流号非 0，0 不可能是合法取值）
          */
         [[nodiscard]] std::uint32_t pendingHeaderBlockStreamId() const noexcept;
 

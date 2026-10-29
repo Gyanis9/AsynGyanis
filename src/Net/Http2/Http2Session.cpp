@@ -126,15 +126,26 @@ namespace AsynGyanis::Net
         }
 
         /**
-         * @brief 拼一条「头块超出总时限」的收口原因
+         * @brief 拼出超时文案的主语：连接级写「连接」，流级写「流 N」并在数字后留一个分隔空格
+         * @details 流号以数字结尾，紧跟下文的中文会粘成「流 3在」；连接级以中文结尾，直接相接即可。
+         * @param streamId 头块所属流号；0 表示连接级（还没有可归属的流）
+         * @return std::string 可直接拼在「在」「的」一类接续词之前的主语
+         */
+        std::string formatHeaderBudgetSubject(const std::uint32_t streamId)
+        {
+            return streamId == 0U ? std::string{"连接"} : std::format("流 {} ", streamId);
+        }
+
+        /**
+         * @brief 拼一条「请求头超出总时限」的收口原因
          * @param streamId 头块所属流号（只进原因文本）
          * @param timeout 生效的头块总时限
          * @return std::string 中文原因
          */
         std::string formatHeaderBlockTimeoutReason(const std::uint32_t streamId, const std::chrono::milliseconds timeout)
         {
-            const std::string target = streamId == 0U ? "连接" : std::format("流 {}", streamId);
-            return std::format("{}在 {} 毫秒内没有收齐请求头（从 HEADERS 首字节或连接协商完成起算）：慢速头字节不得让一条连接长期停在头块拼接上", target, timeout.count());
+            return std::format("{}在 {} 毫秒内没有收齐请求头（从 HEADERS 首字节或连接协商完成起算）：慢速头字节不得让一条连接长期空等或停在头块拼接上",
+                               formatHeaderBudgetSubject(streamId), timeout.count());
         }
     } // namespace
 
@@ -268,10 +279,11 @@ namespace AsynGyanis::Net
                     // 日志写在尽力写出之后：写出失败时由 writeOutgoingBytesBestEffort() 落 WARN，
                     // 这里不再抢先宣称 GOAWAY 已经送达
                     writeOutgoingBytesBestEffort();
-                    LOG_ERROR_FMT("Http2Session: 流 {} 的头块超出总时限 {} 毫秒，已按 ENHANCE_YOUR_CALM 排入 GOAWAY 并收口连接", streamId, m_limits->requestHeaderTimeout.count());
+                    LOG_ERROR_FMT("Http2Session: {}的请求头超出总时限 {} 毫秒，已按 ENHANCE_YOUR_CALM 排入 GOAWAY 并收口连接", formatHeaderBudgetSubject(streamId),
+                                  m_limits->requestHeaderTimeout.count());
                 } else
                 {
-                    LOG_DEBUG_FMT("Http2Session: 流 {} 的头块超出总时限，但连接层未能按 ENHANCE_YOUR_CALM 收口：{}", streamId, errorText);
+                    LOG_DEBUG_FMT("Http2Session: {}的请求头超出总时限，但连接层未能按 ENHANCE_YOUR_CALM 收口：{}", formatHeaderBudgetSubject(streamId), errorText);
                 }
             }
         }
@@ -508,10 +520,11 @@ namespace AsynGyanis::Net
                 std::string         errorText;
                 if (m_connection.failConnection(Http2ErrorCode::EnhanceYourCalm, formatHeaderBlockTimeoutReason(streamId, m_limits->requestHeaderTimeout), &errorText))
                 {
-                    LOG_ERROR_FMT("Http2Session: 流 {} 的头块超出总时限 {} 毫秒，已按 ENHANCE_YOUR_CALM 排入 GOAWAY 并收口连接", streamId, m_limits->requestHeaderTimeout.count());
+                    LOG_ERROR_FMT("Http2Session: {}的请求头超出总时限 {} 毫秒，已按 ENHANCE_YOUR_CALM 排入 GOAWAY 并收口连接", formatHeaderBudgetSubject(streamId),
+                                  m_limits->requestHeaderTimeout.count());
                 } else
                 {
-                    LOG_DEBUG_FMT("Http2Session: 流 {} 的头块超出总时限，但连接层未能按 ENHANCE_YOUR_CALM 收口：{}", streamId, errorText);
+                    LOG_DEBUG_FMT("Http2Session: {}的请求头超出总时限，但连接层未能按 ENHANCE_YOUR_CALM 收口：{}", formatHeaderBudgetSubject(streamId), errorText);
                 }
             }
             return false;

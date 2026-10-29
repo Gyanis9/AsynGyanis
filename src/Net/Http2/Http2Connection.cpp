@@ -527,7 +527,8 @@ namespace AsynGyanis::Net
         {
             return m_partialFrameStartedAt;
         }
-        if (!m_hasReceivedRequestHeader && m_state == Http2ConnectionState::Open)
+        // Closing 也保留起点：对端可以先发 GOAWAY 再发 PING，不能因此把首个请求头的预算绕过去
+        if (!m_hasReceivedRequestHeader && (m_state == Http2ConnectionState::Open || m_state == Http2ConnectionState::Closing))
         {
             return m_firstRequestHeaderStartedAt;
         }

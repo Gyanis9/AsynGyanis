@@ -1061,6 +1061,54 @@ namespace AsynGyanis::Net
     }
 
     /**
+     * @brief 半帧读数：帧头每到一个字节就更新类型与流号的可读性，帧收齐后回到空
+     * @details 帧解码器把半帧缓冲在自己内部，上层要靠这三个只读访问器决定「这一帧是不是 HEADERS」，
+     *          以及预算起点能归属到哪条流。类型在帧头第 4 字节到齐时可读，流号要等 9 字节全到。
+     */
+    TEST(Http2Frame, ReportsPartialFrameTypeAndStreamIdWhileWaitingForTheRest)
+    {
+        const std::string frame = makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 5U, "block");
+        ASSERT_GT(frame.size(), static_cast<std::size_t>(kHttp2FrameHeaderByteCount));
+
+        Http2FrameDecoder decoder;
+        EXPECT_FALSE(decoder.hasPartialFrame()) << "还没喂字节时不该有半帧";
+        EXPECT_FALSE(decoder.pendingFrameType().has_value());
+        EXPECT_FALSE(decoder.pendingFrameStreamId().has_value());
+
+        // 帧头只到 1 到 3 字节：承认手里有半帧，但类型与流号都还读不出
+        EXPECT_EQ(feed(decoder, std::string_view(frame.data(), 3U)), Http2FrameDecodeStatus::NeedMore) << "帧头只到 3 字节时本应继续等数据";
+        EXPECT_TRUE(decoder.hasPartialFrame()) << "帧头只到 3 字节也必须承认手里有半帧";
+        EXPECT_FALSE(decoder.pendingFrameType().has_value()) << "类型字节是帧头第 4 字节，还没到";
+        EXPECT_FALSE(decoder.pendingFrameStreamId().has_value());
+
+        // 第 4 字节到齐：类型可读，流号仍不可读
+        EXPECT_EQ(feed(decoder, std::string_view(frame.data() + 3U, 1U)), Http2FrameDecodeStatus::NeedMore) << "帧头第 4 字节到齐后负载仍未收齐";
+        ASSERT_TRUE(decoder.pendingFrameType().has_value()) << "帧头第 4 字节到齐就该读得出类型";
+        EXPECT_EQ(*decoder.pendingFrameType(), Http2FrameType::Headers);
+        EXPECT_FALSE(decoder.pendingFrameStreamId().has_value()) << "流号要等帧头 9 字节全到";
+
+        // 帧头收齐：流号可读
+        EXPECT_EQ(feed(decoder, std::string_view(frame.data() + 4U, kHttp2FrameHeaderByteCount - 4U)), Http2FrameDecodeStatus::NeedMore) << "帧头收齐后负载仍未到";
+        ASSERT_TRUE(decoder.pendingFrameStreamId().has_value()) << "帧头 9 字节全到就该读得出流号";
+        EXPECT_EQ(*decoder.pendingFrameStreamId(), 5U);
+        EXPECT_TRUE(decoder.hasPartialFrame()) << "负载还没收齐，仍是半帧";
+
+        // 帧收齐待取走时不算半帧，三个访问器一起回到空
+        EXPECT_EQ(feed(decoder, std::string_view(frame.data() + kHttp2FrameHeaderByteCount, frame.size() - kHttp2FrameHeaderByteCount)), Http2FrameDecodeStatus::Frame);
+        EXPECT_FALSE(decoder.hasPartialFrame()) << "帧已收齐待取走时不算半帧";
+        EXPECT_FALSE(decoder.pendingFrameType().has_value());
+        EXPECT_FALSE(decoder.pendingFrameStreamId().has_value());
+        EXPECT_EQ(decoder.takeFrame().payload, "block") << "半帧读数不得影响取帧结果";
+
+        // R 位按 RFC 9113 §4.1 忽略：半帧流号只报低 31 位
+        Http2FrameDecoder reservedBitDecoder;
+        EXPECT_EQ(feed(reservedBitDecoder, makeFrameHeaderBytes(5U, static_cast<unsigned char>(Http2FrameType::Headers), kHttp2FlagEndHeaders, 0x80000005U)),
+                  Http2FrameDecodeStatus::NeedMore);
+        ASSERT_TRUE(reservedBitDecoder.pendingFrameStreamId().has_value()) << "帧头到齐后即使 R 位置位也应报出流号";
+        EXPECT_EQ(*reservedBitDecoder.pendingFrameStreamId(), 5U) << "R 位不该混进半帧流号";
+    }
+
+    /**
      * @brief 零长度负载的帧在帧头收齐那一刻就交付，不需要等到下一次喂字节
      */
     TEST(Http2Frame, EmptySettingsFrameIsDeliveredWithoutExtraByte)

@@ -4688,8 +4688,9 @@ namespace AsynGyanis::Net
     /**
      * @brief 钉住：HEADERS 帧只送到帧头第 4 个字节也要起算头块预算
      * @details 帧解码器把半帧缓冲在自己内部；预算若等整帧收齐才起算，一个 16 KiB 的 HEADERS
-     *          帧被逐字节滴送时只受 readTimeout 约束。这里只发帧头的前 4 字节（3 字节长度 + 类型），
-     *          流号都还没到，服务端仍须按 requestHeaderTimeout 收口。
+     *          帧被逐字节滴送时只受 readTimeout 约束。首个请求先完整走完，首个请求头的预算随之失效，
+     *          再把第二条流的 HEADERS 只发帧头前 4 字节（3 字节长度 + 类型）：流号都还没到，
+     *          服务端仍须按 requestHeaderTimeout 收口。
      */
     TEST(Http2CleartextSession, HeaderBudgetStartsAtTheFirstBytesOfTheHeadersFrame)
     {
@@ -4710,6 +4711,12 @@ namespace AsynGyanis::Net
                 kWaitTimeout))
                 << "没有在时限内收到服务端的初始 SETTINGS";
 
+        // 首个请求完整走完：此后首个请求头的预算失效，只剩「HEADERS 帧自身只到一部分字节」一条起点
+        ASSERT_TRUE(client.sendBytes(makeRequestHeadersFrame(1U, makeGetRequestHeaderBlock("/hello"), true), kWaitTimeout)) << "首个请求未能写入";
+        ASSERT_TRUE(client.pumpUntil(
+                frames, [](const std::vector<Http2Frame> &receivedFrames) { return hasEndStream(receivedFrames, 1U); }, kWaitTimeout))
+                << "首个请求没有在时限内收完，后续判不出半帧起点是否生效";
+
         const std::string headersFrame = makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 3U, makeGetRequestHeaderBlock("/hello"));
         ASSERT_TRUE(client.sendBytes(headersFrame.substr(0, 4), kWaitTimeout)) << "HEADERS 的前 4 个字节未能写入";
 
@@ -4717,7 +4724,7 @@ namespace AsynGyanis::Net
         { return std::any_of(receivedFrames.begin(), receivedFrames.end(), [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::GoAway; }); };
         ASSERT_TRUE(client.pumpUntil(frames, hasGoAway, std::chrono::seconds{2})) << "头块预算没有从 HEADERS 首字节起算：2 秒内没有 GOAWAY";
         const auto goAwayFrame = std::find_if(frames.begin(), frames.end(), [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::GoAway; });
-        ASSERT_NE(goAwayFrame, frames.end());
+        ASSERT_NE(goAwayFrame, frames.end()) << "轮询说收到了 GOAWAY，回查却找不到那一帧";
         EXPECT_EQ(readGoAwayErrorCode(goAwayFrame->payload), Http2ErrorCode::EnhanceYourCalm);
         EXPECT_TRUE(client.waitForClosure(frames, std::chrono::seconds{2})) << "GOAWAY 之后连接没有收口";
         client.closeNow();
@@ -4728,7 +4735,8 @@ namespace AsynGyanis::Net
     /**
      * @brief 钉住：连接协商完成后一个 HEADERS 都不发，PING 也刷新不掉首个请求头的预算
      * @details 请求头预算此前没有起点，对端只在空闲窗口内发 PING 就能长期占着连接。预算从进入 Open
-     *          起算；首条 HEADERS 出现后不再适用，连接间的空闲仍归 idleTimeout。
+     *          起算；PING 不改变这个起点（连接层用例直接比对时间戳），首条 HEADERS 出现后不再适用，
+     *          连接间的空闲仍归 idleTimeout。
      */
     TEST(Http2CleartextSession, RejectsPingOnlyConnectionWithoutAFirstRequest)
     {
@@ -4749,19 +4757,16 @@ namespace AsynGyanis::Net
                 kWaitTimeout))
                 << "没有在时限内收到服务端的初始 SETTINGS";
 
-        for (int index = 0; index < 4; ++index)
-        {
-            ASSERT_TRUE(client.sendBytes(encodeHttp2PingFrame(Http2PingPayload{}), kWaitTimeout)) << "PING 未能写入";
-            std::this_thread::sleep_for(std::chrono::milliseconds{80});
-        }
+        // 一次 PING 足以证明控制帧往返不会把首个请求头的截止时间往后推：刷新与否由连接层用例直接比对时间戳
+        ASSERT_TRUE(client.sendBytes(encodeHttp2PingFrame(Http2PingPayload{}), kWaitTimeout)) << "PING 未能写入";
 
         const auto hasGoAway = [](const std::vector<Http2Frame> &receivedFrames)
         { return std::any_of(receivedFrames.begin(), receivedFrames.end(), [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::GoAway; }); };
-        ASSERT_TRUE(client.pumpUntil(frames, hasGoAway, std::chrono::seconds{2})) << "PING 刷新掉了首个请求头的预算：2 秒内没有 GOAWAY";
+        ASSERT_TRUE(client.pumpUntil(frames, hasGoAway, std::chrono::seconds{2})) << "协商完成后不发 HEADERS，2 秒内没有 GOAWAY：首个请求头的预算没有生效";
         const auto goAwayFrame = std::find_if(frames.begin(), frames.end(), [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::GoAway; });
-        ASSERT_NE(goAwayFrame, frames.end());
+        ASSERT_NE(goAwayFrame, frames.end()) << "轮询说收到了 GOAWAY，回查却找不到那一帧";
         EXPECT_EQ(readGoAwayErrorCode(goAwayFrame->payload), Http2ErrorCode::EnhanceYourCalm);
-        EXPECT_TRUE(client.waitForClosure(frames, std::chrono::seconds{2}));
+        EXPECT_TRUE(client.waitForClosure(frames, std::chrono::seconds{2})) << "GOAWAY 之后连接没有收口";
         client.closeNow();
         EXPECT_TRUE(fixture.awaitConnectionsDrained(kWaitTimeout));
         EXPECT_FALSE(fixture.startThrew());

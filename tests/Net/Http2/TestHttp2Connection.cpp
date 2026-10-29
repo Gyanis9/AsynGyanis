@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -2318,6 +2319,72 @@ namespace AsynGyanis::Net
         EXPECT_EQ(responseFrames[0].header.type, Http2FrameType::Headers);
         EXPECT_EQ(responseFrames[0].header.streamId, 1U);
         EXPECT_EQ(responseFrames[0].header.flags, kHttp2FlagEndStream | kHttp2FlagEndHeaders);
+    }
+
+    /**
+     * @brief 钉住：对端 GOAWAY 不得抹掉首个请求头的预算起点
+     * @details 先 SETTINGS 后 GOAWAY 是合法的收尾次序。连接转进 Closing 之后如果首个请求头的起点消失，
+     *          对端再发 PING 就能在没有任何 HEADERS 的情况下把连接长期占住。
+     */
+    TEST(Http2Connection, KeepsFirstRequestDeadlineAfterPeerGoAway)
+    {
+        Http2Connection connection;
+        completeHandshake(connection);
+        const std::optional<std::chrono::steady_clock::time_point> startedAt = connection.pendingHeaderBlockStartedAt();
+        ASSERT_TRUE(startedAt.has_value()) << "协商完成、还没收到 HEADERS 时就该有首个请求头的预算起点";
+
+        Http2GoAwayPayload goAwayPayload;
+        goAwayPayload.lastStreamId = 0U;
+        goAwayPayload.errorCode    = Http2ErrorCode::NoError;
+        EXPECT_EQ(feed(connection, encodeHttp2GoAwayFrame(goAwayPayload)), Http2ConnectionFeedStatus::NeedMore) << "对端 GOAWAY 是合法帧，不该判错";
+        ASSERT_EQ(connection.state(), Http2ConnectionState::Closing) << "对端 GOAWAY 应把连接转入关闭中";
+
+        EXPECT_EQ(connection.pendingHeaderBlockStartedAt(), startedAt) << "GOAWAY 不得抹掉首个请求头的预算起点，否则先发 GOAWAY 再发 PING 就能把连接挂住";
+    }
+
+    /**
+     * @brief 钉住：PING 往返不得刷新首个请求头的预算起点
+     * @details 预算是绝对起点加时限，不是「最近一次读」的滑动窗口；PING 只该产生回帧，不参与头块计时。
+     */
+    TEST(Http2Connection, PingDoesNotRefreshTheFirstRequestDeadline)
+    {
+        Http2Connection connection;
+        completeHandshake(connection);
+        const std::optional<std::chrono::steady_clock::time_point> startedAt = connection.pendingHeaderBlockStartedAt();
+        ASSERT_TRUE(startedAt.has_value()) << "协商完成、还没收到 HEADERS 时就该有首个请求头的预算起点";
+
+        EXPECT_EQ(feed(connection, encodeHttp2PingFrame(Http2PingPayload{})), Http2ConnectionFeedStatus::NeedMore) << "PING 是合法帧，不该判错";
+        EXPECT_FALSE(connection.hasFailed()) << connection.errorMessage();
+        EXPECT_EQ(connection.pendingHeaderBlockStartedAt(), startedAt) << "PING 只是一次控制帧往返，不得把首个请求头的预算起点往后推";
+    }
+
+    /**
+     * @brief 钉住：首个请求收完之后，第二条流的 HEADERS 只到前 4 字节也要起算头块预算
+     * @details 首个请求头的预算在第一条 HEADERS 进入头块拼接之后永久失效，此后只剩半帧 HEADERS 一条来源。
+     *          帧头前 4 字节（3 字节长度 + 类型）到齐就足以认出 HEADERS；流号字节还没到，
+     *          预算起点只能归属到连接。
+     */
+    TEST(Http2Connection, StartsHeaderBudgetAtThePartialHeadersFrameAfterAFirstRequest)
+    {
+        Http2Connection connection;
+        completeHandshake(connection);
+        ASSERT_EQ(feed(connection, makeFrame(Http2FrameType::Headers, kHttp2FlagEndStream | kHttp2FlagEndHeaders, 1U, makeMinimalGetRequestBlock())),
+                  Http2ConnectionFeedStatus::NeedMore)
+                << "完整的首个请求本应被收下";
+        ASSERT_EQ(connection.takeRequests().size(), 1U) << "首个请求没有解出来，首个请求头的预算不会失效";
+        EXPECT_FALSE(connection.pendingHeaderBlockStartedAt().has_value()) << "首个请求收完之后，首个请求头的预算必须撤下";
+
+        const std::string secondHeaders = makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 3U, makeMinimalGetRequestBlock());
+        ASSERT_GT(secondHeaders.size(), std::size_t{4});
+        EXPECT_EQ(feed(connection, std::string_view(secondHeaders.data(), 4U)), Http2ConnectionFeedStatus::NeedMore) << "帧头只到 4 字节时本应继续等数据";
+        EXPECT_TRUE(connection.pendingHeaderBlockStartedAt().has_value()) << "HEADERS 帧只到前 4 字节，头块预算也必须已经起算";
+        EXPECT_EQ(connection.pendingHeaderBlockStreamId(), 0U) << "流号字节还没到，预算起点不能归属到任何流";
+
+        EXPECT_EQ(feed(connection, std::string_view(secondHeaders.data() + 4U, kHttp2FrameHeaderByteCount - 4U)), Http2ConnectionFeedStatus::NeedMore)
+                << "帧头收齐后仍缺负载，本应继续等数据";
+        EXPECT_TRUE(connection.pendingHeaderBlockStartedAt().has_value()) << "帧头收齐后起点仍是同一帧的首字节";
+        EXPECT_EQ(connection.pendingHeaderBlockStreamId(), 3U) << "帧头收齐后应能报出半帧 HEADERS 的流号";
+        EXPECT_FALSE(connection.hasFailed()) << connection.errorMessage();
     }
 
     /**
