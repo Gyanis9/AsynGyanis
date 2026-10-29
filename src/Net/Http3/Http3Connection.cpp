@@ -561,54 +561,10 @@ namespace AsynGyanis::Net
         }
 
         std::size_t dataPayloadByteCount = 0;
-        while (!m_isBroken && !state.isAbandoned && !state.isHeadRejected)
+        // 帧循环判死连接时额度与流表都不必再管；回调放弃时它已就地还过额度并回收状态，这里同样直接收手
+        if (drainRequestFrames(streamId, state, dataPayloadByteCount) != RequestFrameDrainResult::Continue)
         {
-            // 帧类型先到、载荷后到时也要起算头段预算：等整帧收齐才报，字节滴送就绕过了这道时限
-            announcePendingHeaderFrame(streamId, state);
-            if (m_isBroken)
-            {
-                // 通告的回调收口了整条连接：帧不再读，额度与流表也不必再管
-                return;
-            }
-            const auto nextFrame = state.reader->nextFrame();
-            if (!nextFrame)
-            {
-                // 同 feed 失败一路：帧层错误按 §8.1 是连接错误，连接要关，额度与流表回收不再需要
-                breakConnection(toHttp3ErrorCode(nextFrame.error().kind), nextFrame.error().message);
-                return;
-            }
-            if (!nextFrame->has_value())
-            {
-                break;
-            }
-            const Http3Frame &frame = **nextFrame;
-            if (const auto *bodyFrame = std::get_if<Http3DataFrame>(&frame); bodyFrame != nullptr)
-            {
-                dataPayloadByteCount += bodyFrame->payload.size();
-            }
-            const bool wasHeadersFrame = std::holds_alternative<Http3HeadersFrame>(frame);
-            if (const auto handled = handleRequestFrame(streamId, state, frame); !handled)
-            {
-                if (m_isBroken)
-                {
-                    return;
-                }
-                if (!state.isAbandoned)
-                {
-                    breakConnection(toHttp3ErrorCode(handled.error().kind), handled.error().message);
-                    return;
-                }
-                // 回调在这帧处理到一半时放弃了这条流：读取器此刻还在（见 abandonInboundStream 的延迟释放），
-                // 先把本趟已消费的非载荷字节还掉，再在没有引用挂着的地方回收状态
-                creditConsumedBytes(streamId, state, dataPayloadByteCount);
-                pruneAbandonedStream(streamId);
-                return;
-            }
-            if (wasHeadersFrame)
-            {
-                // 这一帧的通告位留给下一帧（尾段）：帧读取器已经推进到下一帧的起点
-                state.isHeaderFrameAnnounced = false;
-            }
+            return;
         }
 
         creditConsumedBytes(streamId, state, dataPayloadByteCount);
@@ -635,6 +591,60 @@ namespace AsynGyanis::Net
         }
         // 此刻不再使用该流的引用：把处理中途被判定放弃的流在这里回收
         pruneAbandonedStream(streamId);
+    }
+
+    Http3Connection::RequestFrameDrainResult Http3Connection::drainRequestFrames(const std::int64_t streamId, StreamState &state, std::size_t &dataPayloadByteCount)
+    {
+        while (!m_isBroken && !state.isAbandoned && !state.isHeadRejected)
+        {
+            // 帧类型先到、载荷后到时也要起算头段预算：等整帧收齐才报，字节滴送就绕过了这道时限
+            announcePendingHeaderFrame(streamId, state);
+            if (m_isBroken)
+            {
+                // 通告的回调收口了整条连接：帧不再读，额度与流表也不必再管
+                return RequestFrameDrainResult::ConnectionBroken;
+            }
+            const auto nextFrame = state.reader->nextFrame();
+            if (!nextFrame)
+            {
+                // 同 feed 失败一路：帧层错误按 §8.1 是连接错误，连接要关，额度与流表回收不再需要
+                breakConnection(toHttp3ErrorCode(nextFrame.error().kind), nextFrame.error().message);
+                return RequestFrameDrainResult::ConnectionBroken;
+            }
+            if (!nextFrame->has_value())
+            {
+                break;
+            }
+            const Http3Frame &frame = **nextFrame;
+            if (const auto *bodyFrame = std::get_if<Http3DataFrame>(&frame); bodyFrame != nullptr)
+            {
+                dataPayloadByteCount += bodyFrame->payload.size();
+            }
+            const bool wasHeadersFrame = std::holds_alternative<Http3HeadersFrame>(frame);
+            if (const auto handled = handleRequestFrame(streamId, state, frame); !handled)
+            {
+                if (m_isBroken)
+                {
+                    return RequestFrameDrainResult::ConnectionBroken;
+                }
+                if (!state.isAbandoned)
+                {
+                    breakConnection(toHttp3ErrorCode(handled.error().kind), handled.error().message);
+                    return RequestFrameDrainResult::ConnectionBroken;
+                }
+                // 回调在这帧处理到一半时放弃了这条流：读取器此刻还在（见 abandonInboundStream 的延迟释放），
+                // 先把本趟已消费的非载荷字节还掉，再在没有引用挂着的地方回收状态
+                creditConsumedBytes(streamId, state, dataPayloadByteCount);
+                pruneAbandonedStream(streamId);
+                return RequestFrameDrainResult::StreamAbandoned;
+            }
+            if (wasHeadersFrame)
+            {
+                // 这一帧的通告位留给下一帧（尾段）：帧读取器已经推进到下一帧的起点
+                state.isHeaderFrameAnnounced = false;
+            }
+        }
+        return RequestFrameDrainResult::Continue;
     }
 
     void Http3Connection::announcePendingHeaderFrame(const std::int64_t streamId, StreamState &state)

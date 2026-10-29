@@ -84,9 +84,6 @@
     "src/Net/Http3/Http3ClientConnection.cpp": [
       109
     ],
-    "src/Net/Http3/Http3Connection.cpp": [
-      115
-    ],
     "src/Net/Http3/Http3HeaderValidation.cpp": [
       165
     ],

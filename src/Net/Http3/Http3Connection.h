@@ -350,6 +350,14 @@ namespace AsynGyanis::Net
             Ignored,      ///< 未知类型：按 RFC 9114 §6.2.1 丢弃后续字节
         };
 
+        /// 请求流帧循环的收口方式
+        enum class RequestFrameDrainResult
+        {
+            Continue,         ///< 读完缓冲里的完整帧，继续走收尾判定
+            ConnectionBroken, ///< 帧层或回调判死了连接
+            StreamAbandoned   ///< 回调放弃了当前流，状态已在安全点回收
+        };
+
         /// 一条对端流的帧交错状态（控制流与请求流共用同一形状）
         struct StreamState
         {
@@ -410,6 +418,17 @@ namespace AsynGyanis::Net
 
         /// 处理请求流上的字节
         void consumeRequestStream(std::int64_t streamId, std::span<const std::uint8_t> data, bool isEndStream);
+
+        /**
+         * @brief 把读取器缓冲里的完整请求帧逐帧处理掉
+         * @details 回调放弃当前流时在这里还清本趟已消费的非载荷字节并回收状态；连接被判死时直接停手，
+         *          额度与流表都不再管。调用方按返回值决定还要不要走收尾判定
+         * @param streamId 流号
+         * @param state 该流的帧交错状态
+         * @param dataPayloadByteCount 本趟累计的 DATA 载荷字节数，跨帧累加给额度归还用
+         * @return 帧循环的收口方式
+         */
+        RequestFrameDrainResult drainRequestFrames(std::int64_t streamId, StreamState &state, std::size_t &dataPayloadByteCount);
 
         /**
          * @brief 未消费前缀是 HEADERS 且本帧还没通告时，先报头段开始

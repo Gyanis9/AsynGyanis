@@ -2,7 +2,7 @@
 # 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。
 # 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。
 # version=1.0.0
-# headers=311 entries=9245
+# headers=311 entries=9247
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64Decode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64UrlDecode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::string base64Encode(std::string_view bytes)
@@ -5872,6 +5872,7 @@ src/Net/Http3/Http3Connection.h	OutboundStream &outboundFor(std::int64_t streamI
 src/Net/Http3/Http3Connection.h	QpackStatus handleControlFrame(const Http3Frame &frame)
 src/Net/Http3/Http3Connection.h	QpackStatus handleInboundHeadersFrame(std::int64_t streamId, StreamState &state, const Http3HeadersFrame &headersFrame)
 src/Net/Http3/Http3Connection.h	QpackStatus handleRequestFrame(std::int64_t streamId, StreamState &state, const Http3Frame &frame)
+src/Net/Http3/Http3Connection.h	RequestFrameDrainResult drainRequestFrames(std::int64_t streamId, StreamState &state, std::size_t &dataPayloadByteCount)
 src/Net/Http3/Http3Connection.h	StreamCrediter m_streamCrediter
 src/Net/Http3/Http3Connection.h	StreamOpener m_streamOpener
 src/Net/Http3/Http3Connection.h	StreamState &streamStateFor(std::int64_t streamId)
@@ -5921,6 +5922,7 @@ src/Net/Http3/Http3Connection.h	bool m_isPeerSettingsReceived
 src/Net/Http3/Http3Connection.h	bool m_isUsable
 src/Net/Http3/Http3Connection.h	class ASYN_NET_API Http3Connection
 src/Net/Http3/Http3Connection.h	enum class PeerStreamKind
+src/Net/Http3/Http3Connection.h	enum class RequestFrameDrainResult
 src/Net/Http3/Http3Connection.h	namespace AsynGyanis::Net
 src/Net/Http3/Http3Connection.h	static constexpr std::size_t kMaximumFlushRounds = 64
 src/Net/Http3/Http3Connection.h	std::deque<std::int64_t> m_outboundOrder
