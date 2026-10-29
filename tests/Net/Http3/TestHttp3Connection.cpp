@@ -1944,10 +1944,66 @@ TEST(Http3Connection, ThrottlesRepeatedDataWarningsOnServerInitiatedStreams)
 }
 
 /**
+ * @brief 钉住：同一个 HEADERS 帧只报一次头段开始，半帧分多段送达也不重复通告
+ * @details 通告位跟着帧读取器的游标走：类型字节可读时报一次，长度与载荷继续到达时不再报。
+ *          重复通告会让上层把同一条流的头段预算反复重置，对端把一帧拖成多段就能绕过时限。
+ *          头块仍要在帧收齐后照常交付，否则这条判据只剩下「少报一次」这个空壳。
+ */
+TEST(Http3Connection, AnnouncesHeaderSectionStartedOnceWhenTheFrameArrivesInChunks)
+{
+    FakeTransport    transport;
+    EventLog         events;
+    Http3Connection *connectionRaw = nullptr;
+    std::size_t      startedCount  = 0;
+
+    Http3Connection::Callbacks callbacks;
+    callbacks.onHeaderSectionStarted = [&connectionRaw, &startedCount](const std::int64_t /*streamId*/, const bool /*isTrailers*/)
+    {
+        ASSERT_NE(connectionRaw, nullptr) << "构造函数不派发回调，指针在构造之后才赋值";
+        ++startedCount;
+    };
+    callbacks.onHeaderBlockReceived = [&events](const std::int64_t streamId, const bool isTrailers)
+    {
+        if (isTrailers)
+        {
+            events.trailerBlocksReceived.push_back(streamId);
+        } else
+        {
+            events.headerBlocksReceived.push_back(streamId);
+        }
+    };
+
+    auto connection = std::make_unique<Http3Connection>([&transport]() { return transport.openUnidirectionalStream(); },
+                                                        [&transport](const std::int64_t streamId, const std::span<const std::uint8_t> data, const bool endStream)
+                                                        { return transport.write(streamId, data, endStream); },
+                                                        [&transport](const std::int64_t streamId, const std::size_t byteCount) { transport.credit(streamId, byteCount); },
+                                                        std::move(callbacks), Http3Connection::LocalSettings{}, AsynGyanis::Net::QuicConnectionRole::Server);
+    connectionRaw   = connection.get();
+    ASSERT_TRUE(connection->isUsable());
+
+    std::string       encoderBytes;
+    const std::string headerBlock  = encodeSection(minimalRequestFields(), encoderBytes);
+    const std::string headersFrame = makeFrame(0x01, headerBlock);
+    ASSERT_GT(headersFrame.size(), 3U) << "前提：这一帧要够切成三段";
+
+    // 第一段只有类型字节：长度与载荷都还没到，通告就该发
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(headersFrame.substr(0, 1)), false);
+    EXPECT_EQ(startedCount, 1U) << "类型字节可读时没有报头段开始";
+
+    // 第二段是长度字节加一个载荷字节，第三段是余下的载荷：同一帧还没收齐
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(headersFrame.substr(1, 2)), false);
+    EXPECT_EQ(startedCount, 1U) << "同一帧的中段到达时又报了一次头段开始";
+
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(headersFrame.substr(3)), false);
+    EXPECT_EQ(startedCount, 1U) << "同一帧收齐时又报了一次头段开始";
+    EXPECT_EQ(events.headerBlocksReceived, (std::vector<std::int64_t>{kRequestStreamId})) << "分片送达的头块没有照常交付";
+}
+
+/**
  * @brief 回调在头段刚开始时放弃自己这条流：读取器要留到安全点，后续解码一律不做
- * @details 上层可以在 onHeaderSectionStarted 里调用 abandonInboundStream，此时帧循环还握着指向
- *          该流读取器缓冲的头段视图。当场释放读取器就是悬空引用，属于远端可触发的 UAF；
- *          推迟释放之后这段字节仍归读取器所有，安全点由 pruneAbandonedStream 收尾。
+ * @details 上层可以在 onHeaderSectionStarted 里调用 abandonInboundStream。此时帧载荷还没解出来，
+ *          帧循环随后仍要从该流读取器的缓冲里取这一帧；当场释放读取器，下一步解帧就落在空对象上，
+ *          属于远端可触发的 UAF。推迟释放之后读取器留到安全点，由 pruneAbandonedStream 收尾。
  * @note 证伪：把 abandonInboundStream 里的延迟释放去掉即在 ASan 下红；不检查放弃标记则头字段、
  *       头块事件会照常出现，本条的「一条都不该有」当场红。
  */
@@ -1998,6 +2054,102 @@ TEST(Http3Connection, AbandoningTheStreamFromTheHeaderSectionStartedCallbackSkip
     // 读取器留到安全点才释放，因此这一趟已消化的字节仍能被量到并归还：丢掉就等于让对端的窗口一路漏
     EXPECT_EQ(transport.creditedOf(kRequestStreamId), headersFrame.size()) << "放弃流之后已消费的字节仍要还额度";
     EXPECT_EQ(connection->retainedAbandonedStreamCount(), 0U) << "消费返回后读取器仍被留着";
+}
+
+/**
+ * @brief 钉住：当前派发流在头段刚开始时放弃自己，读取器缓冲里的半帧在墓碑回收时归还额度
+ * @details 只送 HEADERS 的类型字节，帧还没收齐，读取器缓冲里压着这 1 字节。回调放弃当前流时
+ *          读取器必须留到安全点，这一字节只能由 pruneAbandonedStream 回收墓碑时补还；不补还，
+ *          对端的流窗口就会随着每一次这样的放弃一路漏。
+ * @note 证伪：去掉 pruneAbandonedStream 里的补还，creditedOf 停在 0。
+ */
+TEST(Http3Connection, AbandoningTheCurrentStreamBeforeTheFrameIsCompleteCreditsTheBufferedBytes)
+{
+    FakeTransport    transport;
+    Http3Connection *connectionRaw = nullptr;
+
+    Http3Connection::Callbacks callbacks;
+    callbacks.onHeaderSectionStarted = [&connectionRaw](const std::int64_t streamId, const bool /*isTrailers*/)
+    {
+        ASSERT_NE(connectionRaw, nullptr) << "构造函数不派发回调，指针在构造之后才赋值";
+        connectionRaw->abandonInboundStream(streamId);
+    };
+
+    auto connection = std::make_unique<Http3Connection>([&transport]() { return transport.openUnidirectionalStream(); },
+                                                        [&transport](const std::int64_t streamId, const std::span<const std::uint8_t> data, const bool endStream)
+                                                        { return transport.write(streamId, data, endStream); },
+                                                        [&transport](const std::int64_t streamId, const std::size_t byteCount) { transport.credit(streamId, byteCount); },
+                                                        std::move(callbacks), Http3Connection::LocalSettings{}, AsynGyanis::Net::QuicConnectionRole::Server);
+    connectionRaw   = connection.get();
+    ASSERT_TRUE(connection->isUsable());
+
+    // 只有类型字节：帧读取器的缓冲里压着这一字节，回调在同一趟里放弃当前流
+    const std::uint8_t headersType = 0x01;
+    connection->consumeStreamData(kRequestStreamId, std::span<const std::uint8_t>(&headersType, 1), false);
+
+    EXPECT_FALSE(connection->isBroken()) << "放弃当前流不该牵连整条连接";
+    EXPECT_EQ(transport.creditedOf(kRequestStreamId), 1U) << "墓碑回收时没有补还读取器缓冲里的半帧";
+    EXPECT_EQ(connection->retainedAbandonedStreamCount(), 0U) << "消费返回后墓碑仍被留着";
+}
+
+/**
+ * @brief 钉住：回调里放弃另一条流时，那条流的读取器当场释放
+ * @details 派发守卫只推迟当前派发流；放弃别的流时没人握着它的帧视图，留着读取器就是把
+ *          maximumFrameByteCount 量级的缓冲挂到连接结束。
+ */
+TEST(Http3Connection, AbandoningAnotherStreamFromTheCallbackReleasesItsReaderImmediately)
+{
+    FakeTransport    transport;
+    EventLog         events;
+    Http3Connection *connectionRaw = nullptr;
+
+    Http3Connection::Callbacks callbacks;
+    callbacks.onHeaderSectionStarted = [&connectionRaw, &transport](const std::int64_t streamId, const bool /*isTrailers*/)
+    {
+        ASSERT_NE(connectionRaw, nullptr);
+        if (streamId == kRequestStreamId)
+        {
+            connectionRaw->abandonInboundStream(4);
+            EXPECT_EQ(connectionRaw->retainedAbandonedStreamCount(), 0U) << "另一条流的读取器应当场释放，不该挂到安全点";
+            EXPECT_EQ(transport.creditedOf(4), 1U) << "当场释放读取器时要把缓冲里的字节还掉";
+        }
+    };
+    callbacks.onHeaderField = [&events](const std::int64_t streamId, const std::string_view name, const std::string_view value, const bool isTrailers)
+    { events.headerFields.push_back(EventLog::HeaderField{.streamId = streamId, .name = std::string(name), .value = std::string(value), .isTrailers = isTrailers}); };
+    callbacks.onHeaderBlockReceived = [&events](const std::int64_t streamId, const bool isTrailers)
+    {
+        if (isTrailers)
+        {
+            events.trailerBlocksReceived.push_back(streamId);
+        } else
+        {
+            events.headerBlocksReceived.push_back(streamId);
+        }
+    };
+
+    auto connection = std::make_unique<Http3Connection>([&transport]() { return transport.openUnidirectionalStream(); },
+                                                        [&transport](const std::int64_t streamId, const std::span<const std::uint8_t> data, const bool endStream)
+                                                        { return transport.write(streamId, data, endStream); },
+                                                        [&transport](const std::int64_t streamId, const std::size_t byteCount) { transport.credit(streamId, byteCount); },
+                                                        std::move(callbacks), Http3Connection::LocalSettings{}, AsynGyanis::Net::QuicConnectionRole::Server);
+    connectionRaw   = connection.get();
+    ASSERT_TRUE(connection->isUsable());
+
+    // 流 4 先只送 HEADERS 的类型字节：读取器已经建好，帧视图还没进入回调
+    const std::uint8_t headersType = 0x01;
+    connection->consumeStreamData(4, std::span<const std::uint8_t>(&headersType, 1), false);
+    ASSERT_EQ(connection->retainedAbandonedStreamCount(), 0U) << "前提：流 4 还没被放弃";
+
+    std::string       encoderBytes;
+    const std::string headerBlock  = encodeSection(minimalRequestFields(), encoderBytes);
+    const std::string headersFrame = makeFrame(0x01, headerBlock);
+    connection->consumeStreamData(kRequestStreamId, bytesOfText(headersFrame), false);
+
+    EXPECT_EQ(connection->retainedAbandonedStreamCount(), 0U) << "另一条流的读取器被挂到了安全点之后";
+    EXPECT_FALSE(connection->isBroken()) << "放弃另一条流不该牵连整条连接";
+    EXPECT_EQ(events.headerBlocksReceived, (std::vector<std::int64_t>{kRequestStreamId})) << "流 0 的头段应当照常交付";
+    EXPECT_TRUE(std::ranges::none_of(events.headerFields, [](const EventLog::HeaderField &field) { return field.streamId == 4; })) << "已放弃的流 4 仍交出了字段";
+    EXPECT_EQ(transport.creditedOf(4), 1U) << "放弃流 4 之后缓冲里的那一个字节仍要还额度";
 }
 
 /**

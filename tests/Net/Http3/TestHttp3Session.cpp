@@ -4453,7 +4453,7 @@ namespace AsynGyanis::Net
     /**
      * @brief QPACK 阻塞中的请求头段：总时限到点就收口这条流
      * @details 头块引用一条尚未随编码器流到达的动态表项，连接层解码时挂起，不产生任何字段回调，
-     *          因此这条流既没有请求对象，也刷新不到读时限。总时限只能按「HEADERS 帧收齐」起算。
+     *          因此这条流既没有请求对象，也刷新不到读时限。总时限只能按「HEADERS 类型字节可读」起算。
      *          时限取 300 毫秒、readTimeout 取 60 秒，再把本拍时刻推到 5 秒之后：收口只可能来自头段预算。
      */
     TEST(Http3Session, BlockedQpackHeaderSectionExpires)
@@ -4531,7 +4531,7 @@ namespace AsynGyanis::Net
 
         ASSERT_EQ(abortedStreams.size(), 1U) << "半帧 HEADERS 没有头段总时限：对端把一帧拆到 5 秒以上仍能占着流";
         EXPECT_EQ(abortedStreams.front().streamId, kFirstRequestStreamId);
-        EXPECT_EQ(abortedStreams.front().applicationErrorCode, 0x010cU);
+        EXPECT_EQ(abortedStreams.front().applicationErrorCode, 0x010cU) << "只送到类型字节的头段被收口时该用 H3_REQUEST_CANCELLED";
         const HttpServerStats stats = metrics->snapshot();
         EXPECT_EQ(stats.timeoutClosedCount, 1U) << "头段预算到期没进与读时限同一本账";
     }

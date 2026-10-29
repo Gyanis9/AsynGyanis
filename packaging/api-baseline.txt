@@ -2,7 +2,7 @@
 # 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。
 # 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。
 # version=1.0.0
-# headers=311 entries=9244
+# headers=311 entries=9245
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64Decode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64UrlDecode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::string base64Encode(std::string_view bytes)
@@ -5988,6 +5988,7 @@ src/Net/Http3/Http3Connection.h	void consumeQpackEncoderStreamBytes(std::span<co
 src/Net/Http3/Http3Connection.h	void consumeRequestStream(std::int64_t streamId, std::span<const std::uint8_t> data, bool isEndStream)
 src/Net/Http3/Http3Connection.h	void consumeStreamData(std::int64_t streamId, std::span<const std::uint8_t> data, bool isEndStream)
 src/Net/Http3/Http3Connection.h	void creditConsumedBytes(std::int64_t streamId, StreamState &state, std::size_t dataPayloadByteCount)
+src/Net/Http3/Http3Connection.h	void creditDroppedReaderBytes(std::int64_t streamId, StreamState &state)
 src/Net/Http3/Http3Connection.h	void deliverResumedFieldSection(std::int64_t streamId)
 src/Net/Http3/Http3Connection.h	void emitDecoderStreamIncrements()
 src/Net/Http3/Http3Connection.h	void failStream(std::int64_t streamId, Http3ErrorCode errorCode, std::string_view reason)

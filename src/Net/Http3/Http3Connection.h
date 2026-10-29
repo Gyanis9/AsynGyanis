@@ -74,8 +74,9 @@ namespace AsynGyanis::Net
              * @brief 一个 HEADERS 帧的帧类型已经可读，即将交给 QPACK 解码
              * @param streamId 承载该头段的流
              * @param isTrailers 这一段是尾段还是头段：两段可以同时挂在解码器里，上层据此分段记账
-             * @note 通告时帧可能还没收齐：长度与载荷都还在缓冲里等后续字节，上层仍可照常起算时限。
-             *       同一个 HEADERS 帧只报一次，下一帧（尾段）到帧类型可读时才再报
+             * @note 通告时帧可能还没收齐：长度与载荷可能都还没到，上层仍可照常起算时限。
+             *       同一个 HEADERS 帧只报一次；下一条头段要等它的帧类型可读时才再报。作客户端时
+             *       下一条头段也可能是过渡响应之后的最终响应，不一定是尾段
              * @note QPACK 引用的动态表项尚未到达时，解码返回挂起，onHeaderField 不会触发；
              *       头段总时限的起点因此只能挂在本通知上，不能等第一个字段
              */
@@ -358,7 +359,7 @@ namespace AsynGyanis::Net
             /// （请求侧是 Request 种类、响应侧是 Response 种类），而且同样要跨头段与尾段累积状态
             std::unique_ptr<Http3HeaderValidator> responseValidator;
             std::uint64_t                         fedByteCount{0};                    ///< 交给该流读取器的字节总数
-            std::uint64_t                         creditedByteCount{0};               ///< 已归还接收窗口的字节数，不含 DATA 载荷
+            std::uint64_t                         creditedByteCount{0};               ///< 已记账的已消费字节数，含留给上层归还窗口的 DATA 载荷
             std::uint64_t                         receivedBodyByteCount{0};           ///< 已交出的 DATA 总长，与 content-length 比对
             std::uint64_t                         declaredContentLengthByteCount{0};  ///< 头段声明的正文长度
             bool                                  hasContentLengthDeclaration{false}; ///< 头段是否声明了 content-length
@@ -440,6 +441,15 @@ namespace AsynGyanis::Net
 
         /// 按读取器的进度归还接收额度；dataPayloadByteCount 是本次交出的 DATA 载荷，不在归还之列
         void creditConsumedBytes(std::int64_t streamId, StreamState &state, std::size_t dataPayloadByteCount);
+
+        /**
+         * @brief 丢弃读取器之前，把它缓冲里还没解出的字节归还接收窗口
+         * @details 这些字节已经从传输层收下，读取器随放弃一起销毁后就再也没人量得到它们；不还额度
+         *          就等于让对端的流窗口一路漏。DATA 载荷的额度仍归上层决定，这里只补连接层还没记账的部分
+         * @param streamId 流号
+         * @param state 该流的帧交错状态
+         */
+        void creditDroppedReaderBytes(std::int64_t streamId, StreamState &state);
 
         /// 把 QPACK 两侧产出的指令字节排进对应单向流的待发队列
         void queueQpackInstructions(std::string_view encoderBytes, std::string_view decoderBytes);

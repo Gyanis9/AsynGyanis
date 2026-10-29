@@ -69,7 +69,7 @@ namespace AsynGyanis::Net
 
         // 连接层的通知逐个接回本会话：它们都在调用方线程上同步触发，这里只是把函数对象绑回来
         Http3Connection::Callbacks callbacks;
-        // HEADERS 帧收齐即记头段预算：QPACK 引用未到达的动态表项时解码挂起，下面的字段回调一个都不来
+        // HEADERS 类型字节可读即记头段预算：QPACK 引用未到达的动态表项时解码挂起，下面的字段回调一个都不来
         callbacks.onHeaderSectionStarted = [this](const std::int64_t streamId, const bool isTrailers) { noteHeaderSectionStarted(streamId, isTrailers); };
         // 伪头与普通头都从这一路进来：归位（:method/:path/:authority/:protocol）与限额判定都在
         // addRequestHeader 里；尾段的字段由它另落一档，不并进头部

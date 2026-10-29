@@ -833,7 +833,7 @@ namespace AsynGyanis::Net
         /**
          * @brief 收口头段超出总时限的流
          * @details QPACK 阻塞中的头段还没有请求对象，读时限那张表里找不到它；只能按连接层报来的
-         *          「HEADERS 帧收齐」时刻单独判。到点的流按 H3_REQUEST_CANCELLED 收口，
+         *          「HEADERS 类型字节可读」时刻单独判。到点的流按 H3_REQUEST_CANCELLED 收口，
          *          并摘掉头段记账，因此每条流只记一条日志。
          * @param now 本拍时刻（由调用方注入，用例据此精确复现「过点」）
          * @return true 至少收口了一条流：调用方据此决定要不要在扫完其余相位后唤醒等正文的处理器
@@ -841,7 +841,7 @@ namespace AsynGyanis::Net
         [[nodiscard]] bool expireBlockedHeaderSections(Deadline now);
 
         /**
-         * @brief HEADERS 帧收齐时记下这条流某一分段（头段或尾段）的截止时刻
+         * @brief HEADERS 类型字节可读时记下这条流某一分段（头段或尾段）的截止时刻
          * @param streamId 承载该头段的流
          * @param isTrailers true 记尾段那一格，false 记头段那一格
          * @note 配置取 `HttpServerLimits::requestHeaderTimeout`，0 表示关闭这项保护；
@@ -1001,7 +1001,7 @@ namespace AsynGyanis::Net
             std::optional<Deadline> trailers{}; ///< 尾段的截止时刻
         };
 
-        /// 头段截止时刻：流号 → 按段记的截止点。只覆盖「HEADERS 帧收齐到这段头解完」；与 m_incomingRequests
+        /// 头段截止时刻：流号 → 按段记的截止点。只覆盖「HEADERS 类型字节可读到这段头解完」；与 m_incomingRequests
         /// 里的读时限分开，前者管整段总预算，后者管相邻两段字节的间隔。QPACK 阻塞的流没有请求记录，
         /// 只能落在这张表里
         std::unordered_map<std::int64_t, HeaderSectionDeadline> m_headerSectionDeadlines;

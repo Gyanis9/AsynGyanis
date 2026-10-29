@@ -1026,6 +1026,24 @@ namespace AsynGyanis::Net
         m_streamCrediter(streamId, increment - dataPayloadByteCount);
     }
 
+    void Http3Connection::creditDroppedReaderBytes(const std::int64_t streamId, StreamState &state)
+    {
+        if (!state.reader || !m_streamCrediter)
+        {
+            return;
+        }
+        // 读取器缓冲里还没解出的字节随它一起丢掉：这些字节已经从传输层收下，不还额度就等于让对端的流窗口一路漏。
+        // creditedByteCount 记的是读取器已解出的字节（其中 DATA 载荷的额度由上层归还，连接层不再重复还），
+        // 缓冲里剩下的这一截整段归这里补还
+        const std::uint64_t uncreditedByteCount = state.fedByteCount > state.creditedByteCount ? state.fedByteCount - state.creditedByteCount : 0;
+        if (uncreditedByteCount == 0)
+        {
+            return;
+        }
+        state.creditedByteCount = state.fedByteCount;
+        m_streamCrediter(streamId, static_cast<std::size_t>(uncreditedByteCount));
+    }
+
     QpackStatus Http3Connection::submitResponseHead(const std::int64_t streamId, const std::vector<QpackHeaderField> &fieldLines, const bool isEndOfStream)
     {
         return submitResponseFieldSection(streamId, fieldLines, /*isTrailers=*/false, isEndOfStream);
@@ -1239,6 +1257,7 @@ namespace AsynGyanis::Net
             if (m_dispatchStreamId != streamId)
             {
                 // 当前派发的不是这条流：此刻没人握着它读取器缓冲上的视图，可以当场释放
+                creditDroppedReaderBytes(streamId, entry->second);
                 entry->second.reader.reset();
                 entry->second.validator.reset();
                 entry->second.responseValidator.reset();
@@ -1635,6 +1654,8 @@ namespace AsynGyanis::Net
         const auto entry = m_streams.find(streamId);
         if (entry != m_streams.end() && entry->second.isAbandoned)
         {
+            // 读取器里可能还压着半帧：随它一起丢掉的字节同样要还额度
+            creditDroppedReaderBytes(streamId, entry->second);
             m_streams.erase(entry);
         }
     }
