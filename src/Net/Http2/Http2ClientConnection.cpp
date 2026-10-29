@@ -664,6 +664,12 @@ namespace AsynGyanis::Net
             {
                 return rejectField(std::format("字段名 \"{}\" 含 token 之外的字符：RFC 9113 §8.2 要求字段名符合 RFC 9110 §5.1 的 token 语法", Base::escapeForLog(field.name)));
             }
+            // RFC 9110 §6.5.1：消息定界与路由字段不得作为 trailer 发送。落点判断只对尾部头块成立，
+            // 1xx 头块走 destination == nullptr，不受这条影响
+            if (destination == &stream.response.trailers && (field.name == "content-length" || field.name == "host"))
+            {
+                return rejectField(std::format("尾部头块出现 \"{}\"：RFC 9110 §6.5.1 规定消息定界与路由字段不得作为 trailer 发送", Base::escapeForLog(field.name)));
+            }
             // 连接特定头在 HTTP/2 里一律不存在（§8.2.2）：它们描述的是 h1 的连接语义，
             // 收下来会让下游按另一条通道的规矩理解这份响应
             if (isConnectionSpecificHeaderName(field.name))
@@ -905,7 +911,7 @@ namespace AsynGyanis::Net
             stream.response.body.append(payload.data);
             creditWindow(streamId, flowControlByteCount);
         }
-        if (payload.endStream)
+        if (payload.endStream && !stream.isReset)
         {
             // §8.1：「A response stream starts with zero or more interim responses in HEADERS frames,
             // followed by a HEADERS frame containing a final status code.」只发过过渡响应（或压根没发

@@ -403,6 +403,7 @@ namespace AsynGyanis::Net
         struct HeaderBlockRunOutcome
         {
             bool                                             isStarted{false};
+            bool                                             isOk{false}; ///< 请求交回的结论算不算成功
             int                                              statusCode{0};
             std::string                                      body;
             std::vector<std::pair<std::string, std::string>> headers;     ///< 本端解出的响应头部
@@ -575,6 +576,22 @@ namespace AsynGyanis::Net
             outcome.isGuaranteedUnprocessed = response.isGuaranteedUnprocessed;
             outcome.isAnyByteReceived       = response.isAnyByteReceived;
             outcome.isHealthyAtEnd          = connection->isHealthy();
+            co_return;
+        }
+
+        /// 用指定配置跑一条请求，把结论带回来
+        Core::Task<void> runScriptedClientWithConfig(Core::EventLoop &loop, TcpStream clientSide, Http2ClientConnection::Config config, HeaderBlockRunOutcome &outcome)
+        {
+            auto connection =
+                    std::make_unique<Http2ClientConnection>(loop, HttpOutboundConnection::forPlain(HttpOutboundEndpointKey{"peer", 0U, false}, std::move(clientSide)), config);
+            outcome.isStarted                  = co_await connection->start(kClientWaitTimeout);
+            const Http2ClientResponse response = co_await connection->request("http", "peer", "GET", "/tick", {}, {}, kClientWaitTimeout);
+            outcome.isOk                       = response.isOk();
+            outcome.statusCode                 = response.statusCode;
+            outcome.body                       = response.body;
+            outcome.headers                    = response.headers;
+            outcome.trailers                   = response.trailers;
+            outcome.errorMessage               = response.errorMessage;
             co_return;
         }
         std::string singleSettingFrameBytes(const Http2SettingIdentifier identifier, const std::uint32_t value)
@@ -2344,6 +2361,29 @@ namespace AsynGyanis::Net
     }
 
     /**
+     * @brief 钉住：响应尾段里的 host 与 content-length 按畸形响应拒绝
+     * @details RFC 9110 §6.5.1 把消息定界与路由字段列为不得作为 trailer 发送；服务端三条通道都已拒绝，
+     *          客户端不限的话，下游把尾字段当头部读就会改变正文边界。
+     */
+    TEST(Http2ClientConnection, RejectsFramingAndRoutingFieldsInResponseTrailers)
+    {
+        for (const std::string &fieldName: {std::string{"content-length"}, std::string{"host"}})
+        {
+            HpackEncoder      peerEncoder;
+            const std::string finalBlock   = peerEncoder.encode({HpackHeaderField{":status", "200"}, HpackHeaderField{"content-type", "text/plain"}});
+            const std::string trailerBlock = peerEncoder.encode({HpackHeaderField{fieldName, "5"}});
+            const std::string script       = makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 1U, finalBlock) + makeFrame(Http2FrameType::Data, 0U, 1U, "body") +
+                                             makeFrame(Http2FrameType::Headers, static_cast<std::uint8_t>(kHttp2FlagEndHeaders | kHttp2FlagEndStream), 1U, trailerBlock);
+
+            const ScriptedResponseRun run = runScriptedResponse("GET", script);
+            EXPECT_TRUE(run.outcome.trailers.empty()) << "尾字段 " << fieldName << " 被当成了可交付的 trailer";
+            EXPECT_NE(run.outcome.errorMessage.find(fieldName), std::string::npos) << "失败原因没有点名字段：" << run.outcome.errorMessage;
+            expectResetForStreamOne(run.received, Http2ErrorCode::ProtocolError);
+            EXPECT_EQ(findFrame(run.received.frames, Http2FrameType::GoAway, false), nullptr) << "畸形响应只该结掉这一条流";
+        }
+    }
+
+    /**
      * @brief 最终响应之后再来一段带 :status 的头块：按畸形响应结掉这条流
      * @details RFC 9113 §8.1 规定尾部头块不得含伪头，§8.1.1 要求把畸形响应按流错误
      *          PROTOCOL_ERROR 处置。过去这一支会把 `isFinalStatusReceived` 再置一次、`headers.clear()`
@@ -2906,6 +2946,42 @@ namespace AsynGyanis::Net
         EXPECT_NE(outcome.errorMessage.find("上限"), std::string::npos) << "原因要说清是「本端的上限」而不是对端犯规：" << outcome.errorMessage;
         EXPECT_LE(outcome.body.size(), kLimitByteCount) << "越过之后还在往里存字节：留下了 " << outcome.body.size() << " 字节";
         EXPECT_TRUE(outcome.isHealthyAfterBreach) << "本端的胃口问题收掉了整条连接：同连接上别的流被连坐";
+    }
+
+    /**
+     * @brief 钉住：正文越限那一帧带 END_STREAM 且声明长度不符，也只发一枚 CANCEL
+     * @details 越限先按本端胃口发 CANCEL；随后若再按 content-length 不符发 PROTOCOL_ERROR，
+     *          对端会收到两枚互相矛盾的复位。第一枚已经终止这条流，后续判据不再执行。
+     */
+    TEST(Http2ClientConnection, SendsOnlyOneResetWhenTheOverLimitDataAlsoEndsTheStream)
+    {
+        HpackEncoder      peerEncoder;
+        const std::string finalBlock = peerEncoder.encode({HpackHeaderField{":status", "200"}, HpackHeaderField{"content-length", "100"}});
+        const std::string script =
+                makeFrame(Http2FrameType::Headers, kHttp2FlagEndHeaders, 1U, finalBlock) + makeFrame(Http2FrameType::Data, kHttp2FlagEndStream, 1U, std::string(2048, 'x'));
+
+        Core::EventLoop loop;
+        int             clientDescriptor = -1;
+        int             peerDescriptor   = -1;
+        ASSERT_TRUE(Platform::FileDescriptor::createPair(clientDescriptor, peerDescriptor));
+
+        PeerFrames                    received;
+        HeaderBlockRunOutcome         outcome;
+        Http2ClientConnection::Config config;
+        config.maximumResponseBodyBytes = 1024;
+        auto peerWork                   = runAnsweringPeer(loop, TcpStream(Core::AsyncSocket(loop, peerDescriptor)), received, script);
+        auto clientWork                 = runScriptedClientWithConfig(loop, TcpStream(Core::AsyncSocket(loop, clientDescriptor)), config, outcome);
+        static_cast<void>(peerWork.handle().resume());
+        static_cast<void>(clientWork.handle().resume());
+        loop.run();
+
+        ASSERT_TRUE(outcome.isStarted);
+        EXPECT_FALSE(outcome.isOk);
+        EXPECT_NE(outcome.errorMessage.find("上限"), std::string::npos) << "第二枚复位把原因换成了长度不符：" << outcome.errorMessage;
+        const std::size_t resetCount = static_cast<std::size_t>(
+                std::count_if(received.frames.begin(), received.frames.end(), [](const Http2Frame &frame) { return frame.header.type == Http2FrameType::RstStream; }));
+        EXPECT_EQ(resetCount, 1U) << "同一帧越限发出了多枚 RST";
+        expectResetForStreamOne(received, Http2ErrorCode::Cancel);
     }
 
     /**
