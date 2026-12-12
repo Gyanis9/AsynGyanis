@@ -40,6 +40,13 @@ namespace AsynGyanis::Platform
         constexpr int kCrashSignals[] = {SIGSEGV, SIGABRT, SIGFPE, SIGILL};
 #endif
 
+        /**
+         * @brief 把平台信号编号归到崩溃类型
+         * @details 只认本进程会装处理器的那几个信号；SIGBUS 在 Windows 上没有对应值，整条分支被平台宏裁掉。
+         *          识别不出的编号一律归 Unknown，由调用方决定是否只写最小现场——宁可少写也不要错写。
+         * @param signalNumber 平台投递的信号编号
+         * @return CrashSignal 对应的崩溃类型；未知信号返回 CrashSignal::Unknown
+         */
         CrashSignal classifyCrashSignal(const int signalNumber) noexcept
         {
             switch (signalNumber)
@@ -61,6 +68,13 @@ namespace AsynGyanis::Platform
             }
         }
 
+        /**
+         * @brief 崩溃类型反查回平台信号编号（装处理器与恢复默认都要用）
+         * @details 与 classifyCrashSignal 互逆，但 Windows 没有 SIGBUS，BusError 在这里只能返回 0；
+         *          Unknown 同样返回 0。调用方把 0 当「没有对应信号」，restoreDefaultSignal 收到 0 直接返回。
+         * @param signal 崩溃类型
+         * @return int 平台信号编号；没有对应信号时为 0
+         */
         int signalNumberOf(const CrashSignal signal) noexcept
         {
             switch (signal)
@@ -85,6 +99,12 @@ namespace AsynGyanis::Platform
             return 0;
         }
 
+        /**
+         * @brief 把某个信号交回系统的默认处置（随后重发信号才能真正终止进程）
+         * @details 处理器函数里只做安全的异步信号动作，所以这里不用 C++ 异常、不分配内存。POSIX 侧走
+         *          sigaction 并把屏蔽字清空，避免默认动作被继承下来的屏蔽位挡住。
+         * @param signalNumber 平台信号编号；0 表示没有对应信号，直接返回
+         */
         void restoreDefaultSignal(const int signalNumber) noexcept
         {
             if (signalNumber == 0)

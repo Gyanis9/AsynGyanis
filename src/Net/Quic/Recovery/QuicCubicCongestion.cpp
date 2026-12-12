@@ -27,7 +27,16 @@ namespace AsynGyanis::Net
         /// 微秒到秒的换算因子（QuicTime 是微秒）
         constexpr double kMicrosecondsPerSecond = 1'000'000.0;
 
-        /// §4.2 图 1：W_cubic(t) = C × (t − K)³ + W_max（两窗都按段）
+        /**
+         * @brief §4.2 图 1：W_cubic(t) = C × (t − K)³ + W_max（两窗都按段）
+         * @details 只用纯算术：丢包越少，t − K 越大，立方项把窗口推得越高；丢包之后 W_max 更新、
+         *          K 重算，曲线又从 W_max 处重新起跳。这里的 t 是「自本次拥塞避免纪元开始」的秒数，
+         *          不是墙上时间，所以调用方传的是已减过纪元起点的差。
+         * @param secondsSinceEpoch 自本次拥塞避免纪元起算的秒数
+         * @param kSeconds 曲线拐点 K（秒）：W_cubic 在该点回到 W_max
+         * @param wMaxSegments 丢包前的窗口 W_max（段）
+         * @return double 按立方曲线算出的目标窗口（段），可能低于当前窗口，由调用方按需夹取
+         */
         [[nodiscard]] double cubicWindowSegments(const double secondsSinceEpoch, const double kSeconds, const double wMaxSegments) noexcept
         {
             const double offset = secondsSinceEpoch - kSeconds;

@@ -26,7 +26,13 @@ namespace AsynGyanis::Core
         constexpr std::chrono::milliseconds kConsoleEventBudget{5000};
     } // namespace
 
-    /// 收尾动作是否跑完的握手对象：等它的一方与执行动作的一方共用同一份状态
+    /**
+     * @brief 收尾动作是否跑完的握手对象：等它的一方与执行动作的一方共用同一份状态
+     * @details 触发方派发完动作后要留在原地等它们跑完（否则进程随系统终止，日志落不了盘），而
+     *          真正执行动作的是循环线程；没绑循环时动作就跑在触发线程自己身上，这时必须跑完就放行，
+     *          否则就是自己等自己。两边只交换「做完了没有」这一个事实，所以用 mutex + condition_variable
+     *          而不是 future：等待侧要能带时限地睡下去，且到点立刻醒。预算用完返 false，由调用方决定放手。
+     */
     class ShutdownHandshake
     {
     public:

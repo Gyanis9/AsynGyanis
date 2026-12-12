@@ -325,7 +325,13 @@ namespace AsynGyanis::Core
 
     namespace
     {
-        /// OCSP_RESPONSE 的 RAII 释放器
+        /**
+         * @brief OCSP_RESPONSE 的 RAII 释放器
+         * @details 应答的三层结构（响应、基本应答、证书标识）在 OpenSSL 里都是裸指针，这里借 std::unique_ptr
+         *          的第二模板参数把释放动作绑在作用域出口上，验证中途抛异常也不会漏。
+         *          代价是三个只服务本文件的样板结构：operator() 必须是 const noexcept（unique_ptr 对删除器
+         *          的调用约定），也不能靠 *_free 的返回值判断成败——它们都返回 void。
+         */
         struct OcspResponseDeleter
         {
             void operator()(OCSP_RESPONSE *response) const noexcept
@@ -334,7 +340,12 @@ namespace AsynGyanis::Core
             }
         };
 
-        /// OCSP_BASICRESP 的 RAII 释放器
+        /**
+         * @brief OCSP_BASICRESP 的 RAII 释放器
+         * @details 基本应答挂在响应之下，由 OCSP_response_get1_basic 增加引用计数后交出，
+         *          因此不能跟着外层一起放，需要单独持有、单独 OCSP_BASICRESP_free。
+         *          operator() 为 const noexcept，同样是 unique_ptr 对删除器的调用约定。
+         */
         struct OcspBasicResponseDeleter
         {
             void operator()(OCSP_BASICRESP *basic) const noexcept
@@ -343,7 +354,12 @@ namespace AsynGyanis::Core
             }
         };
 
-        /// OCSP_CERTID 的 RAII 释放器
+        /**
+         * @brief OCSP_CERTID 的 RAII 释放器
+         * @details 证书标识是 OCSP_CERTID_new 出来的独立对象，核对应答时拿它与策略里期望的那条比较，
+         *          比较完就在作用域出口释放。三个删除器形状相同却没有合并成一个模板：各自的 *_free
+         *          函数互不相同，模板化反而要在每个调用点多写一层标签。
+         */
         struct OcspCertificateIdDeleter
         {
             void operator()(OCSP_CERTID *certificateId) const noexcept

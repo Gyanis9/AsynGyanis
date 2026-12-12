@@ -48,6 +48,7 @@ namespace AsynGyanis::Net
         /**
          * @brief 给一份出站请求补上客户端标识
          * @details 三处请求构造都走这里，而不是各自记得加：漏一处就等于那条通路对着 Boulder 直接 400
+         * @param request 待发出的请求，就地补上 User-Agent 头（调用方不必再管）
          */
         void applyClientIdentification(HttpClientRequest &request)
         {

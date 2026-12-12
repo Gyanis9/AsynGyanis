@@ -41,6 +41,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief Huffman 前缀树的节点
+         * @details 表按「下标 + 两个子下标」铺平成数组，不做指针链接：整张表要在编译期算出来并进只读段，
+         *          指针在 constexpr 里不可用，而下标顺带把「空孩子」编码成 0，省掉一个 optional。
+         *          代价是每个节点占 6 字节（两条 uint16 子下标加一条 int16 符号）而不是 2 位一条边；
+         *          容量上限 2×257+8 = 522 节点是常量，构造时用 at() 下标写入，容量不够在编译期就报错。
          */
         struct HpackHuffmanDecodeNode
         {
@@ -54,6 +58,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief Huffman 解码表：前缀树节点数组与已用节点数
+         * @details 节点按构造顺序追加进 nodes，nodeCount 是目前真正用到的长度；解码时只走 [0, nodeCount)，
+         *          剩下的槽位是从容量里预留的余量，不参与遍历。两者一起装箱，是为了让整张表作为
+         *          一个 constexpr 常量导出，调用方拿到的是一份可拷贝的只读快照，而不是全局可变的树。
          */
         struct HpackHuffmanDecodingTable
         {

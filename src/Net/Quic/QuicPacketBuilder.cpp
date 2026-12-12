@@ -139,7 +139,15 @@ namespace AsynGyanis::Net
                                                                  packet.isLongHeader ? "长头" : "短头", packet.token.size()));
             }
         }
-        /// 校验 Retry 的明文侧描述能否落到线上（与 validateOutboundPacket 同一手法：先全数查完再动缓冲）
+        /**
+         * @brief 校验 Retry 的明文侧描述能否落到线上（与 validateOutboundPacket 同一手法：先全数查完再动缓冲）
+         * @details 三条都是「发出去必然被对端丢弃」的形状，所以在这里抛而不是交给对端判：三个连接标识
+         *          长度不得越过版本 1 的上限（§5.1.1、§17.2）；令牌为空时客户端必须丢（§17.2.5.2）；
+         *          本端新选的源标识与客户端 Initial 的目的标识逐字节相同等于没换（§17.2.5.1 的 MUST NOT）。
+         *          先查完全部再抛，报错内容才能一次点到所有越界项，不会修一条错一条。
+         * @param packet 待组装的 Retry 报文描述
+         * @throws Base::InvalidArgumentException 标识超长、令牌为空，或源标识与原始目的标识相同
+         */
         void validateRetryPacket(const QuicRetryPacket &packet)
         {
             if (packet.destinationConnectionId.size() > kQuicMaximumConnectionIdLength || packet.sourceConnectionId.size() > kQuicMaximumConnectionIdLength ||
@@ -172,6 +180,7 @@ namespace AsynGyanis::Net
          * @details 本端别处的包密钥都由 TLS 握手算出，唯独这一条与连接无关：标签的作用是让客户端确认
          *          「这条 Retry 出自看过我第一个 Initial 的那台服务端」，而 Initial 此刻还不存在，
          *          所以规范直接把取值写死在版本里。伪包与空明文的算法仍走公共的 AEAD 出口，不在这里重抄一遍。
+         * @return const QuicPacketKeys & 函数内静态的那份 Aes128Gcm 密钥与 IV，引用在进程生命周期内稳定
          */
         const QuicPacketKeys &retryIntegrityKeys()
         {
