@@ -48,7 +48,11 @@ namespace AsynGyanis::Net
     inline constexpr std::size_t kHpackHuffmanEndOfStringSymbol = 256;
 
     /**
-     * @brief 一条头部的名与值
+     * @brief 一条头部的名与值（两份独立字符串，拥有自己的字节）
+     * @details 与 `HpackHeaderFieldView` 分开，是因为两者的寿命要求不同：这里的字节跟着对象走，
+     *          适合要留存的结果（解码输出、交还给调用方的响应头）；只读一遍就编走的路径用视图，
+     *          省掉每个头两次分配。HPACK 层不折大小写也不折空白——§8.1.1 说两者都可能改变语义，
+     *          规整是上层（HTTP/1.1）的事
      */
     struct ASYN_NET_API HpackHeaderField
     {
@@ -147,6 +151,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 静态表的一项（RFC 7541 Appendix A）
+     * @details 两个字段都是视图而非字符串：整张表是编译期常量，指向字符串字面量即可，复制 61 项
+     *          的两个 std::string 只会换来静态初始化期的分配。值为空的项是「只给名字」的用法，
+     *          §2.3.3 规定按索引只取名字时值必须由字面量给出——空串在这里是语义标记，不是缺省值
      */
     struct ASYN_NET_API HpackStaticTableEntry
     {
@@ -156,6 +163,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief Huffman 码表的一项（RFC 7541 Appendix B）
+     * @details 码字按低位对齐存放，与 Appendix B 表中「code as hex」那一列原样对应，抄表时不必移位；
+     *          写位流时从高位到低位逐个写出，所以消费方要按 bitCount 自己定位起点。位长单独存
+     *          是因为码字是变长的，光看 uint32_t 的值分不出前面的前导零算不算数
      */
     struct ASYN_NET_API HpackHuffmanCode
     {
@@ -284,7 +294,15 @@ namespace AsynGyanis::Net
     // 段数等于不同名数，当且仅当每个名字只出现一次且连成一片：区间表的前提，抄错表就编译不过
     static_assert(countHpackStaticNameRuns() == countHpackStaticDistinctNames(), "HPACK 静态表里同名条目必须相邻（RFC 7541 Appendix A 的排列即满足）");
 
-    /// 编译期算好的同名段索引表，按头名升序排列以便二分查找（静态表本身不是字典序）
+    /**
+     * @brief 编译期算出静态表的同名段索引表，按头名升序排列
+     * @details 静态表是 §Appendix A 的原始排列，同名条目相邻但整体不是字典序；运行期要按名字查
+     *          「这一名字有哪些索引」（编码器挑索引表示时用），就得先归并成段再排序。放在编译期做，
+     *          运行期只剩一次二分。段表的前提是同名条目必须相邻——上面那条 static_assert 拿
+     *          「段数 == 不同名数」把这件事钉死，抄错表就连编译都过不去。排序用插入排序而不是
+     *          std::sort：五十来项，编译期这点开销换泛型实例化不划算
+     * @return std::array<HpackStaticNameRun, N> 段表；元素按 name 升序，每段给出首项下标与条数
+     */
     [[nodiscard]] consteval std::array<HpackStaticNameRun, countHpackStaticNameRuns()> buildHpackStaticNameRuns() noexcept
     {
         std::array<HpackStaticNameRun, countHpackStaticNameRuns()> runs{};
@@ -322,6 +340,12 @@ namespace AsynGyanis::Net
         return runs;
     }
 
+    /**
+     * @brief 静态表的同名段索引表：按头名升序，运行期二分定位某个名字的全部索引
+     * @details 编译期由 buildHpackStaticNameRuns() 算出并放在只读段，运行期不构造也不分配；
+     *          编码器要挑索引表示时先在这里查到名字对应的段，再在段内挑值匹配的条目
+     * @return 段表（编译期常量）：元素按 name 升序，每段给出该名字的首项下标与条数
+     */
     inline constexpr auto kHpackStaticNameRuns = buildHpackStaticNameRuns();
 
     /**
@@ -808,7 +832,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 解码头块的资源上限（本端策略，随 SETTINGS 一并通告）
-     *
+     * @details 四项上界剪的是不同的面：动态表上限决定对端能让我方留多少常驻内存，头列表总大小
+     *          挡的是一条压得很长的头块（压缩比可以任意高，不设界等于让对端决定本端分配多少），
+     *          名长与值长两项挡的是单条超长字段——总大小放得下并不表示单条合理。出厂值与 h1
+     *          解析器同档，是为了同一个响应换协议也能解开
      * @note 本结构没有「0 表示不限」的语义（与 HttpParserLimits 的约定不同）：动态表上限 0 表示
      *       禁用动态表（RFC 7541 §4.2 允许的状态），另外三项为 0 表示不允许任何头部通过。
      * @note 解码器在构造时按值取走一份配置，没有运行期更换的入口：上限若在头块解到一半时变紧，

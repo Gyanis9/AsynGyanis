@@ -62,6 +62,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一条落盘失败：类别供分支，文案供人看
+     * @details 类别与文案分工固定：kind 是稳定契约，处理器按它决定响应码（413/507/400），改类别等于
+     *          改协议行为；message 只给人看，带目录、上限与实际写入字节数这些现场数字，措辞可变。
+     *          结构里不放 HTTP 状态码：本层是存储与收流，不该知道 HTTP 语义，映射留给调用方。
+     *          语义上 kind 恒为有效枚举值，没有「未知错误」这一档——分类失败也要落到四类之一
      */
     struct ASYN_NET_API RequestBodySpoolError
     {

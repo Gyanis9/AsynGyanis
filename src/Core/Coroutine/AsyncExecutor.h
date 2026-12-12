@@ -234,7 +234,10 @@ namespace AsynGyanis::Core
 
         /**
          * @brief submit() 的等待体：挂起协程 → 入队 → 恢复时取结果
-         *
+         * @details 任务与恢复用的循环都搬进堆上的共享状态，而不是留在等待体里：工作线程要用的东西
+         *          若挂在协程帧上，调用方提前销毁 Task 就成悬空；搬走之后帧先死也只是把堆状态里的
+         *          接续点清空，工作线程取不到东西便不再恢复。代价是每次提交一次堆分配，换来的是
+         *          「提交方与执行器谁先死都安全」这条性质
          * @tparam ResultType 任务返回值类型
          */
         template<typename ResultType>

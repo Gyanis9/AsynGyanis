@@ -37,6 +37,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 自省客户端的取值
+     * @details 端点必填、凭据可选，是按 RFC 7662 §2.1 的两条认证路留的口：给了 clientId 就发
+     *          Basic 认证头，不给则由调用方自己把令牌放进请求体（公共客户端与内网部署常见这种
+     *          形状）。超时是单次请求的整条时限，不含重试——本客户端不重试
      */
     struct OAuthIntrospectionOptions
     {
@@ -48,6 +51,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 自省响应的常用字段（RFC 7662 §2.2）
+     * @details 只取规范里最常被消费的几项，其余字段（aud、iss、nbf 等）不解析：多取一项就要为它
+     *          定一个「缺省是什么意思」，而规范对非必填项语义留白。active 之外的字段一律
+     *          「端点给了才有值」，空串与 0 都表示没给——判令牌有效性只看 active，别拿 expiresAt
+     *          为 0 当「已过期」
      */
     struct OAuthTokenIntrospection
     {

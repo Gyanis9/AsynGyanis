@@ -41,6 +41,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief permessage-deflate 的协商结论
+     * @details 三个字段不是各自独立的开关，accepted 是闸门：拒绝时另外两项必为空，调用方不必先判
+     *          它们。窗口单独放 optional 而不用默认值兜底，是因为「没协商」与「协商成默认 15 位」
+     *          是两件事——前者收发都不压缩，后者要按位数开 z_stream。responseValue 是回给对端的
+     *          原文，由协商函数按本端能力拼好，调用方原样写进响应头，不再二次加工
      */
     struct ASYN_NET_API PerMessageDeflateNegotiation
     {

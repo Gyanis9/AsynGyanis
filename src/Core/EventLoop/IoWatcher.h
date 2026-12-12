@@ -43,6 +43,11 @@ namespace AsynGyanis::Core
     public:
         /**
          * @brief 等待器：与其它 awaitable 一样直接 co_await
+         * @details 等待器本身不保存「挂起后谁来找我」——它把自己登记进注册对象的等待槽，循环线程
+         *          通过槽上的协程句柄恢复。因此有一条硬约束：等待器必须在挂起期间活着，所以它禁止
+         *          拷贝、只能在 co_await 的表达式里就地构造；与之配套的 markDetached() 用来在
+         *          注册对象可能先死时主动摘钩。取消走旁路：stop_callback 可能在任何线程触发，
+         *          那一侧只置原子标记并把核对投回循环，绝不直接碰槽位
          */
         class ASYN_CORE_API Awaiter
         {
@@ -128,7 +133,13 @@ namespace AsynGyanis::Core
              */
             void onStopRequested() noexcept;
 
-            /// 停止回调的载体：std::stop_callback 要求可调用体类型固定，值语义的一层壳最省
+            /**
+             * @brief 停止回调的载体
+             * @details std::stop_callback 要求可调用体类型固定且按值持有，包一层只存指针的壳比让
+             *          等待器自己可调用更省：等待器是栈上对象，包进来会牵动它的布局与移动性。
+             *          指针的安全性由 ~stop_callback 保证——它返回之前不会再有回调在跑，所以回调
+             *          执行期内等待器必然还活着
+             */
             struct StopWake
             {
                 Awaiter *awaiter; ///< 所属等待器；回调调用期它必然活着（~stop_callback 会等在建回调跑完）
@@ -233,6 +244,9 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一个方向上的等待者登记
+         * @details generation 是这里唯一不显然的一项：协程帧地址会被复用，取消投递从别的线程回来时
+         *          光比句柄或等待器指针分不开「还是那一次等待」与「同一个位置上的新一代等待」，
+         *          迟到的取消就会误伤后来者。代次号是进程级单调计数，投递侧拿它对，不动槽位本身
          */
         struct WaiterSlot
         {

@@ -104,6 +104,11 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 连接配置（服务端级共享的那几项）
+         * @details 只装「同一台服务端上多条连接完全相同」的东西：TLS 上下文、报文出口与几个回调。
+         *          按连接各异的部分（地址、身份设置、流层额度）刻意不在这里，走构造参数——放进来
+         *          就要为每条连接复制一份带指针的大结构，而指针字段一多，拷贝时漏改一个就是踩空。
+         *          两个发送出口只需给一个（只给 sendDatagram 就逐条发，给批次出口则一轮一 system call），
+         *          两个都空时构造直接报「配置不完整」，而不是发第一包时才发现
          */
         struct Configuration
         {
@@ -222,6 +227,12 @@ namespace AsynGyanis::Net
         [[nodiscard]] static std::unique_ptr<QuicConnection> connect(const Configuration &configuration, const Platform::SocketAddress &localAddress,
                                                                      const Platform::SocketAddress &peerAddress, const QuicClientTlsSettings &clientTlsSettings);
 
+        /**
+         * @brief 析构：释放 TLS 会话、流层与发送队列，不发任何帧也不向对端道别
+         * @details 收尾一律走显式的 close / drive 路径：在这里阻塞等握手或发 CONNECTION_CLOSE
+         *          会把 I/O 塞进析构，而析构可能发生在事件循环已经拆掉之后。因此析构只做内存回收，
+         *          对端看到的是「这条连接不再有包」，由它自己的空闲超时判死（RFC 9000 §10.1）
+         */
         ~QuicConnection();
 
         QuicConnection(const QuicConnection &)            = delete;

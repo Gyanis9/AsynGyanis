@@ -79,6 +79,10 @@ using epoll_data_t = epoll_data;
 
 /**
  * @brief 就绪事件与用户数据（与 Linux 的 struct epoll_event 逐字段对应）
+ * @details 逐字段对应是为了让两侧代码共用同一套常量与访问方式，而不是为了二进制兼容：Windows 上
+ *          它由本层收发的结构自己解释，不与内核交换，因此没有 Linux 侧 packed 布局与对齐的顾虑。
+ *          data 是 epoll_data 联合体的替身（同一时间只用一个成员），登记什么就原样取回什么，
+ *          本层不解读；events 是按位或的事件掩码，就绪返回时由本层按实际能力裁剪
  */
 struct epoll_event
 {

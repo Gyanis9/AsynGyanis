@@ -49,7 +49,13 @@ namespace AsynGyanis::Net
         /// 内层 SSL 的所有权句柄：泵接管它，析构时双向关闭并释放（内存 BIO 随 SSL 一起归还）
         using InnerSslHandle = std::unique_ptr<SSL, void (*)(SSL *)>;
 
-        /// 构造 InnerSslHandle 用的 deleter：尽力发一个 close_notify 再释放（纯本地收尾，失败无关紧要）
+        /**
+         * @brief 构造 InnerSslHandle 用的 deleter：尽力发一个 close_notify 再释放
+         * @details 纯本地收尾，失败无关紧要：走到 deleter 时隧道多半已经断了，close_notify 只是
+         *          给对端留个「本端是正常走的」记号。因此不报错也不抛（deleter 本就不该抛），
+         *          内存 BIO 随 SSL 一起归还
+         * @param innerSsl 要释放的内层 SSL；允许为空（空句柄直接返回）
+         */
         static void freeInnerSsl(SSL *innerSsl) noexcept;
 
         /**
@@ -69,7 +75,12 @@ namespace AsynGyanis::Net
         HttpProxyPumpedTls(HttpProxyPumpedTls &&)                 = delete;
         HttpProxyPumpedTls &operator=(HttpProxyPumpedTls &&)      = delete;
 
-        /// 内存 BIO 是否已就绪（false 表示创建失败，调用方应当收口并报「内存不足」一类原因）
+        /**
+         * @brief 内存 BIO 是否已就绪
+         * @details 构造函数不在 BIO 创建失败时抛异常，而是把对象留在「未就绪」态：这条通路的失败
+         *          要由调用方按请求粒度收口，抛出来反而要在构造点外面套一层 try
+         * @return true 可以继续握手与收发；false 表示创建失败，调用方应当收口并报「内存不足」一类原因
+         */
         [[nodiscard]] bool isReady() const noexcept
         {
             return m_isReady;
@@ -124,7 +135,12 @@ namespace AsynGyanis::Net
         /// 关闭：释放内层 SSL 并关闭外层传输（幂等）
         void close() noexcept;
 
-        /// 底层文件描述符（外层传输的）
+        /**
+         * @brief 底层文件描述符（外层传输的）
+         * @details 交回的是外层隧道的描述符而不是内层的：内层 SSL 没有自己的套接字，字节全靠泵
+         *          搬过外层。事件循环与连接池要盯的就是这一个
+         * @return int 描述符；本端已 close() 或外层不可用时为负数
+         */
         [[nodiscard]] int fileDescriptor() const noexcept;
 
         /// 内层 TLS 协商出的 ALPN 协议名（未协商时为空串）

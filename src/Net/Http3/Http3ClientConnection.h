@@ -88,7 +88,13 @@ namespace AsynGyanis::Net
     using Http3ResponseBodyReceiver = std::function<Core::Task<bool>(const Http3ClientResponse &head, std::string_view batch, bool isLastBatch)>;
 
     /**
-     * @brief HTTP/3 的客户端连接
+     * @brief HTTP/3 的客户端连接：一条 QUIC 连接上的 h3 会话与全部在途请求
+     * @details 只借用底层 QUIC 连接（不拥有），所以它的寿命必须由持有者压在连接之内。一条连接上
+     *          可以并发提多条请求，每条各占一条本端单向流；每条流的账（`PendingExchange`）单独记，
+     *          这样一条流被对端复位时不会连带别条。流号按 RFC 9000 §2.1 严格递增且不可复用，
+     *          已开条数因此只增不减——用尽就得整条连接换代，这也是 `Config::maximumOpenedStreamCount`
+     *          存在的意义。一旦请求超时或链路被判死，本层收掉整条连接而不逐流弃：它不替调用方
+     *          揣测「同一条连接上别的请求还要不要」
      */
     class ASYN_NET_API Http3ClientConnection
     {
@@ -100,6 +106,13 @@ namespace AsynGyanis::Net
         /// 由 TestHttpResponseParser 里那条「默认档不许分叉」的用例盯着）
         static constexpr std::size_t kDefaultMaximumResponseBodyBytes = 8ull * 1024 * 1024;
 
+        /**
+         * @brief 本端能力与额度：三个上界都是「别让对端决定本进程分配多少内存」
+         * @details 头和正文两个字节上限对着不同的面：头段上限挡的是一条超长字段段，正文上限挡的是
+         *          对端一直发 DATA（声明过的 content-length 防不住撒谎的对端，所以这里按实际收到的
+         *          字节算）。流数上限挡的不是内存而是流号空间——h3 请求流号只增不复用，开满就只能
+         *          换一条连接。三项都在构造时按值取走，运行期没有再调的入口
+         */
         struct Config
         {
             std::size_t maximumFieldSectionSizeByteCount{64U * 1024U}; ///< 本端愿收的最大头段字节数（RFC 9114 §4.2.2）
@@ -170,9 +183,13 @@ namespace AsynGyanis::Net
          */
         void close() noexcept;
 
-        /// 这条连接是否还能提请求：没被收口、底层 QUIC 还在、流号仍有余量
-        /// （客户端流号严格递增、到顶就没有合法的新号可提，RFC 9000 §2.1），且对端没发过 GOAWAY
-        /// （§5.2：「Endpoints MUST NOT initiate new requests … after receipt of a GOAWAY frame from the peer」）
+        /**
+         * @brief 这条连接是否还能提请求
+         * @details 四个条件同时成立才算：本端没被收口、底层 QUIC 还在、流号仍有余量（客户端流号
+         *          严格递增、到顶就没有合法的新号可提，RFC 9000 §2.1），且对端没发过 GOAWAY
+         *          （RFC 9114 §5.2 规定收到 GOAWAY 后不得再发起新请求）
+         * @return true 还可以提；false 只能收掉手上的在途请求再换一条
+         */
         [[nodiscard]] bool isHealthy() const noexcept;
 
         /**
@@ -213,7 +230,13 @@ namespace AsynGyanis::Net
         }
 
     private:
-        /// 一条在途请求的账：响应本身，加上「收齐没有」「断在哪一段」
+        /**
+         * @brief 一条在途请求的账：响应本身，加上「收齐没有」「断在哪一段」
+         * @details 按流分开记而不是攒在连接上，是因为一条流被对端复位或本端收口时，别条流的字节
+         *          还会陆续到；公账会把「谁断了」和「谁还没断」混成一笔。挂了接收口时缓冲上界是
+         *          一档窗口而不是正文总长：额度随交付进度归还，没交出去的字节留在
+         *          undeliveredBodyBytes 里，而累计收到多少另按 receivedBodyByteCount 判上限
+         */
         struct PendingExchange
         {
             Http3ClientResponse response{};        ///< 逐段填起来的结论
@@ -323,13 +346,21 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] Core::Task<bool> connect(Core::InetAddress serverAddress);
 
-        /// h3 会话本体（提请求、礼貌收尾都走它）
+        /**
+         * @brief h3 会话本体（提请求、礼貌收尾都走它）
+         * @return 本对象持有的会话引用；寿命与本链路相同，链路析构后不得再用
+         */
         [[nodiscard]] Http3ClientConnection &http3() noexcept
         {
             return m_http3;
         }
 
-        /// 这条链路还能不能提请求：会话健康且 QUIC 连接没被收掉
+        /**
+         * @brief 这条链路还能不能提请求
+         * @details 会话健康且底层 QUIC 连接没被收掉两个条件都得成立；任一边先收口，本链路就不再
+         *          变健康——握手或起步失败之后重试同一对象不会成功，调用方该换一条通路
+         * @return true 可以提请求；false 只能收尾
+         */
         [[nodiscard]] bool isHealthy() const noexcept;
 
         /// 在途（已提出、还没收齐）的请求流条数：池判断「这条能不能立刻收掉」与观测复用度都读它

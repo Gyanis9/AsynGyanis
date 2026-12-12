@@ -40,7 +40,13 @@
 
 namespace AsynGyanis::Net
 {
-    /// 交给上层的一段流数据：已经按序、也已经拷走，上层可以安心持有
+    /**
+     * @brief 交给上层的一段流数据：已经按序、也已经拷走，上层可以安心持有
+     * @details 交付单元刻意不借用收包缓冲：报文缓冲在一轮收发结束就被回收复用，若交出去的只是
+     *          视图，上层把它留到下一次 `co_await` 之后就是悬空读。因此本层在交付点切分后拷一份
+     *          出来，代价是流上每段字节多一次拷贝，换来上层不必关心缓冲寿命。纯 FIN 段也会形成
+     *          一次长度为 0 的交付，否则上层看不出「对端已经在收尾」。
+     */
     struct ASYN_NET_API QuicStreamDelivery
     {
         std::uint64_t             streamId{0};    ///< 流号
@@ -121,11 +127,60 @@ namespace AsynGyanis::Net
 
         /// @name 入站帧：返回错误即由核心按错误码收口
         /// @{
+        /**
+         * @brief 收一段流数据：先验流号方向与额度，再并进重组缓冲并交付连续段
+         * @details 校验次序按「哪条错先被对端看见」定：先流号（本端只能发的单向流上不该来数据、
+         *          本端没开过的双向流也不许对端先开），再流控（流级与连接级两个上限，RFC 9000 §4.1），
+         *          最后才碰收尾长度（越过已知 finalOffset、或两次 FIN 给的长度不一致，§4.5）。
+         *          额度按新露出的最大结束偏移记账，重传与重叠段不二次计费；未知流号若已经退休，
+         *          迟到的重传按「已收齐」返回空——判它违例会冤枉一个只是慢到的包
+         * @param frame 已从包里解出的 STREAM 帧
+         * @return 空表示这一段已收下（可能还没交付给上层）；有值表示本连接要按该错误码收口
+         */
         [[nodiscard]] QuicStreamViolationStatus onStreamFrame(const QuicStreamFrame &frame);
+        /**
+         * @brief 收 MAX_DATA：抬高连接级发送额度
+         * @details 只取更大值：RFC 9000 §4.1 规定更小的上限一律无效，退回旧值等于让对端用一条
+         *          迟到的帧缩回本端已得的额度。这条帧不是出错通道，任何取值都不会判死连接
+         * @param frame 已解出的 MAX_DATA 帧
+         * @return 恒为空
+         */
         [[nodiscard]] QuicStreamViolationStatus onMaxDataFrame(const QuicMaxDataFrame &frame);
+        /**
+         * @brief 收 MAX_STREAM_DATA：抬高某条出站流（必要时按 §3.1 开一条对端发起的流）的发送额度
+         * @details 对端只能为它方向上的流抬额度：对本端只收的单向流抬额度、或对一条本端没开过的
+         *          对端发起流抬额度，都按 §4.6 判 kStreamStateError；越过本端宣告的流数上限判
+         *          kStreamLimitError。额度同样只增不减，重传里的旧值不回收已得的量
+         * @param frame 已解出的 MAX_STREAM_DATA 帧
+         * @return 空表示额度已更新；有值表示要按该错误码收口
+         */
         [[nodiscard]] QuicStreamViolationStatus onMaxStreamDataFrame(const QuicMaxStreamDataFrame &frame);
+        /**
+         * @brief 收 MAX_STREAMS：抬高本端可开的流数上限（单向、双向各一个计数）
+         * @details 计数超过 2^60 按 §4.6 判 kFrameEncodingError——这个数一旦参与流号计算就会溢出。
+         *          只增不减：更小的值不是错误，只是无效，重传里的旧值不会把额度收回去
+         * @param frame 已解出的 MAX_STREAMS 帧
+         * @return 空表示已更新；有值表示要按该错误码收口
+         */
         [[nodiscard]] QuicStreamViolationStatus onMaxStreamsFrame(const QuicMaxStreamsFrame &frame);
+        /**
+         * @brief 收 RESET_STREAM：记下对端复位与收尾长度，把这条流上未交付的字节作废
+         * @details 作废的字节数按「见过的最大结束偏移 − 已交付偏移」记进 discardedByteCount：
+         *          上层永远不会为它消费、也就报不回来，连接级额度必须当场抹掉，否则那部分窗口
+         *          就永久丢了。finalSize 与已交付的字节数矛盾、或与先前的长度冲突，按 §4.5 判
+         *          kFinalSizeError；只有第一次复位才记作废量并清空重组缓冲，后续重传不重复扣
+         * @param frame 已解出的 RESET_STREAM 帧
+         * @return 空表示已记下；有值表示要按该错误码收口
+         */
         [[nodiscard]] QuicStreamViolationStatus onResetStreamFrame(const QuicResetStreamFrame &frame);
+        /**
+         * @brief 收 STOP_SENDING：对端请本端别再发这条流
+         * @details 对端只能叫停本端发送方向上的流：对本端只收的单向流叫停按 §4.6 判 kStreamStateError，
+         *          对一条本端没开过的对端发起流叫停也一样。发送侧已收口且确认过时直接忽略——
+         *          那时 RESET_STREAM 该发的都发完了，再记一次只会凭空欠对端一条帧
+         * @param frame 已解出的 STOP_SENDING 帧
+         * @return 空表示已处理；有值表示要按该错误码收口
+         */
         [[nodiscard]] QuicStreamViolationStatus onStopSendingFrame(const QuicStopSendingFrame &frame);
         ///@}
 
@@ -268,7 +323,12 @@ namespace AsynGyanis::Net
         void onStreamAnnouncementsLost(const std::vector<QuicStreamAnnouncement> &lostAnnouncements);
 
     private:
-        /// 一段待发或在途的流数据；判丢后重发时偏移不变，同一批字节不会被算成两遍额度
+        /**
+         * @brief 一段待发或在途的流数据
+         * @details 偏移与字节一起搬：判丢重发时原样再搬一遍，偏移不变，同一批字节不会被算成两遍
+         *          发送额度（额度按 sentHighWater 记账，不按重发次数）。代价是每段在确认前都要在
+         *          内存里留一份字节，这也是单流待发上界要压在 1 MiB 的原因
+         */
         struct QuicStreamChunk
         {
             std::uint64_t             beginOffset{0}; ///< 本段起始偏移
@@ -289,7 +349,12 @@ namespace AsynGyanis::Net
             bool          isAcknowledged{false};   ///< 已被确认：这辈子不再发第二遍
         };
 
-        /// 一条出站流的状态：待发队列 + 在途账 + 发送额度
+        /**
+         * @brief 一条出站流的状态：待发队列 + 在途账 + 发送额度
+         * @details 待发与在途分开记，是因为一包发出去不等于送达：判丢要能按起始偏移把段搬回队首，
+         *          确认则按偏移把段丢掉，两者都不必动已发偏移。额度只认 sentHighWater（曾经上线的
+         *          最大结束偏移）——重发同一段不再要钱，只有真正往前推才要
+         */
         struct OutgoingStream
         {
             std::deque<QuicStreamChunk>              pendingQueue{};           ///< 待发的段，按偏移递增
@@ -303,7 +368,12 @@ namespace AsynGyanis::Net
             bool                                     isAborted{false};         ///< 被对端 STOP_SENDING 叫停，队列作废
         };
 
-        /// 一条入站流的状态：交付点、上层消费点、乱序缓存与接收额度
+        /**
+         * @brief 一条入站流的状态：交付点、上层消费点、乱序缓存与接收额度
+         * @details 三个字节数缺一不可：receivedHighWaterOffset 定连接级额度，consumedByteCount 定
+         *          什么时候该抬窗口，discardedByteCount 记对端复位作废、上层永远不会消费的部分——
+         *          少了最后一项，复位过的流会把那部分窗口永远挂在那里不还
+         */
         struct IncomingStream
         {
             QuicReassemblyBuffer             reassembly{};               ///< 未交付的段：重复与重叠的分片在这里并成覆盖区

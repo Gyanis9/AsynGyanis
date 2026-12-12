@@ -46,7 +46,14 @@ namespace AsynGyanis::Net
     /// 一条头部字段：名与值都按对端/调用方给出的原文留着，客户端不做大小写折叠
     using HttpClientHeaderField = std::pair<std::string, std::string>;
 
-    /// HTTP 客户端响应
+    /**
+     * @brief HTTP 客户端响应：三条出站通道（h1、h2、h3）共用的同一份结果形状
+     * @details 头部与尾部分开装，是因为两者的可信时点不同：头部在正文到达之前就定了，尾部要到正文
+     *          收完才知道（校验和、最终状态），混在一起会让消费方把 trailer 当成请求时就有的属性。
+     *          头部按对端给什么留什么、不折大小写不重排——这样诊断时能原样对照线上的字节；
+     *          需要按名字找时走 headerValue()，折叠规则只留一处。statusCode 用 0 表示「没拿到响应」
+     *          （连不上或 TLS 失败），此时 reasonPhrase 与 headers 都是空的
+     */
     struct ASYN_NET_API HttpClientResponse
     {
         int                                statusCode{0}; ///< 状态码；0 表示没拿到响应（连接或 TLS 失败）
@@ -93,12 +100,6 @@ namespace AsynGyanis::Net
         [[nodiscard]] std::optional<std::chrono::seconds> retryAfter(std::chrono::system_clock::time_point now = std::chrono::system_clock::now()) const;
     };
     /**
-     * @brief 一次出站请求的参数
-     * @details body 与 contentType 是视图：请求要到协程挂起之后才写进套接字，调用方必须让这些字节活到
-     *          co_await 返回。headers 只准添附加字段——Host、Content-Length、Connection 由客户端按这次
-     *          请求的实际情况写，占用它们等于让调用方自己撕裂请求行，因此连同含 CR/LF 的名字与值一起拒绝。
-     */
-    /**
      * @brief 响应正文的接收口：按到达批次把正文交给调用方，交完才去读下一批通路字节
      *
      * @details 这就是背压的落点——本口没返回，客户端就不会再读，TCP 窗口与 h2/h3 的流控因此自己闭合。
@@ -109,6 +110,13 @@ namespace AsynGyanis::Net
      */
     using HttpResponseBodyReceiver = std::function<Core::Task<bool>(const HttpResponseInfo &head, std::string_view batch, bool isLastBatch)>;
 
+    /**
+     * @brief 一次出站请求的参数
+     * @details body 与 contentType 是视图：请求要到协程挂起之后才写进套接字，调用方必须让这些字节
+     *          活到 co_await 返回。headers 只准添附加字段——Host、Content-Length、Connection 由客户端
+     *          按这次请求的实际情况写，占用它们等于让调用方自己撕裂请求行，因此连同含 CR/LF 的名字
+     *          与值一起拒绝。选项的默认值一律取「加这一项之前的行为」：关着的开关不改变任何字节
+     */
     struct ASYN_NET_API HttpClientRequest
     {
         std::string                        method{"GET"}; ///< 请求方法，原样写进请求行；HEAD 的应答按 RFC 9112 §6.3 在头块之后结束
@@ -207,6 +215,10 @@ namespace AsynGyanis::Net
     };
     /**
      * @brief 拆开的请求 URL
+     * @details 四段分开存而不是留原串，是因为下游要按段处置：host 定连接与 TLS 的 SNI，port 影响
+     *          连接池的键，path 直接进请求行，scheme 决定要不要加密。已经归一化的只有协议名
+     *          （折成小写）与 IPv6 的方括号（去掉，发 Host 头时再加回）；其余字节原样保留，
+     *          不做百分号解码——解码会让「看起来相同」的路径打到不同的资源上
      */
     struct ASYN_NET_API ParsedUrl
     {
@@ -499,7 +511,12 @@ namespace AsynGyanis::Net
          */
         void setHttp3Enabled(bool isEnabled) noexcept;
 
-        /// 本客户端当前是否允许走 HTTP/3
+        /**
+         * @brief 本客户端当前是否允许尝试 HTTP/3
+         * @details 读的是开关本身，不是「这条请求会不会真的走 h3」：端点探过一次 h3 且探败后
+         *          同样走 TCP，这个结果不在本读口里
+         * @return true 开关开着；false 关着（默认）
+         */
         [[nodiscard]] bool isHttp3Enabled() const noexcept;
 
         /**

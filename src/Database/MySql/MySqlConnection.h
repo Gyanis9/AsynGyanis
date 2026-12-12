@@ -537,7 +537,12 @@ namespace AsynGyanis::Database
         /// 语句缓存的条数上限。服务端每条预处理语句都占一份会话级资源，上限换来可预期的占用
         static constexpr std::size_t kMaximumCachedStatements = 64;
 
-        /// 缓存里的一条语句连同它的使用记号
+        /**
+         * @brief 缓存里的一条语句连同它的使用记号
+         * @details 句柄所有权归表而不归这里的字段，所以既没有析构也没有 unique_ptr 守卫：入表即由表
+         *          负责关闭，逐出与整表清理只走一条路径。加了守卫反而会与 clearStatementCache()
+         *          二次关闭同一条语句。戳记只用于逐出排序，不参与任何正确性判定
+         */
         struct CachedStatement
         {
             MYSQL_STMT   *statement{nullptr}; ///< 已 prepare 的语句句柄，所有权在表

@@ -24,6 +24,11 @@ namespace AsynGyanis::Net
 {
     /**
      * @brief 令牌端点一次成功响应的常用字段（RFC 6749 §5.1）
+     * @details 只收「拿到之后要用」的几项，不做成完整响应映射：本结构是纯数据壳，自己不校验任何
+     *          字段——必填与否（access_token / token_type）、类型对不对、expires_in 是否为正整数，
+     *          全在 parseOAuthTokenResponse 里判，那里才能给出点名到字段的中文原因。因此手工构造一个
+     *          本结构可以造出空令牌，使用前要经过解析入口。expiresIn 用 0 表示「端点未给出」而不是
+     *          optional：0 不是合法有效期，两者不会混淆，换来的是不必到处解包
      */
     struct OAuthAccessToken
     {

@@ -118,7 +118,12 @@ namespace AsynGyanis::Core
          */
         void requestShutdown(Reason reason = Reason::Programmatic) noexcept;
 
-        /// 是否已经触发过收尾（触发后再来的信号一律放行给系统缺省处理）
+        /**
+         * @brief 是否已经触发过收尾
+         * @details 原子量按 acquire 读：信号处理器按 release 写，因此读到 true 就意味着处理器在置位
+         *          之前做的事本线程都看得见。触发之后再来的信号一律放行给系统缺省处理，所以停机单向
+         * @return true 已经触发过；false 尚未触发
+         */
         [[nodiscard]] bool isTriggered() const noexcept
         {
             return m_isTriggered.load(std::memory_order_acquire);

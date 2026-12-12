@@ -44,6 +44,11 @@ namespace AsynGyanis::Core
 
     /**
      * @brief worker 侧心跳节拍器（见文件头）：凑齐一轮就往管道写一个字节
+     * @details 为什么要「凑齐一轮」而不是每拍直接写：master 的看门狗只看管道里有没有新字节，
+     *          它分不清是哪个 worker 写的。一条循环一拍会让 N 条循环各写一字节，master 那边看到
+     *          的心跳频率随线程数走；改成等全部循环都拍过一轮再写一个字节，管道上的节奏才等于配置的
+     *          拍间隔，与线程数无关。代价是任何一条循环卡住都会让整轮不齐、心跳停住——这正是
+     *          要暴露的东西：卡住的 worker 本就不该再被当成活着
      */
     class ASYN_CORE_API WorkerHeartbeat
     {
@@ -71,7 +76,12 @@ namespace AsynGyanis::Core
          */
         bool arm();
 
-        /// @brief 节拍是否已经挂上；可从任意线程调用（原子量）
+        /**
+         * @brief 节拍是否已经挂上
+         * @details 读的是原子量，因此可从任意线程调用；要注意它只说明「arm() 挂成过」，
+         *          不说明节拍还在走——循环卡住或管道写失败都不会把它翻回去
+         * @return true 拍协程已经挂到各条循环上；false 没挂（含 arm() 从未调用或已失败）
+         */
         [[nodiscard]] bool isArmed() const noexcept;
 
         /// @brief 已经写出的心跳条数（含写失败的那些：计数口径是「交出过几条」）；可从任意线程调用
