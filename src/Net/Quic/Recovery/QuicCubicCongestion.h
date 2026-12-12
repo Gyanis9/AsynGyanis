@@ -58,7 +58,10 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] std::optional<std::size_t> maximumWindowBeforeDecreaseByteLength() const noexcept;
 
-        /// 当前拥塞避免阶段是否已经开钟（epoch 建立、K 已定）；给用例观测用
+        /**
+         * @brief 当前拥塞避免阶段是否已经开钟（epoch 建立、K 已定）；给用例观测用
+         * @return bool 已有 epoch 为 true；还在慢启动、或刚降窗把 epoch 作废时为 false
+         */
         [[nodiscard]] bool hasActiveCongestionAvoidanceEpoch() const noexcept;
 
     protected:
@@ -82,7 +85,13 @@ namespace AsynGyanis::Net
         void onWindowReset() noexcept override;
 
     private:
-        /// 拥塞避免阶段的时钟与曲线参数（epoch 建立那一刻定下，降窗或重启时作废）
+        /**
+         * @brief 拥塞避免阶段的时钟与曲线参数（epoch 建立那一刻定下，降窗或重启时作废）
+         * @details 三项必须一起冻住才有意义：三次曲线的形状由 (startTime, K) 确定，而 K 又由 W_max
+         *          算出，所以阶段内任何一项变动都会让曲线不连续——这就是降窗和重启一律整块作废、
+         *          而不就地修补的原因。W_max 存「段」而非字节，是为了让曲线算式与 cc 的段口径对齐，
+         *          免去每次更新都换算一次
+         */
         struct CongestionAvoidanceEpoch
         {
             QuicTime startTime{};       ///< t_epoch：本阶段起点

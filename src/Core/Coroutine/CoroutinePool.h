@@ -123,6 +123,9 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一段连续的申请内存，被切分为 blockCount 个同规格的块
+         * @details 一段只装一种规格（blockSize），归还时按段自己的规格算块边界：块内没有头部记账，
+         *          所以「这块属于哪一段、多大」只能由段反查。这就是池按档位分段申请、而不是一次大
+         *          块混装的原因——记账空间的代价换成了段表的一次查找
          */
         struct MemoryChunk
         {

@@ -28,7 +28,11 @@ namespace AsynGyanis::Net
      */
     using QuicPathKey = std::array<std::uint8_t, kQuicPathKeyByteLength>;
 
-    /// @return true 这份路径标识全零，即还没有任何路径信息（首条认证过的报文到达之前）
+    /**
+     * @brief 判断这份路径标识是否还没被填过
+     * @param pathKey 待判定的路径标识（由来源地址折出，见 QuicPathKey）
+     * @return true 全零，即还没有任何路径信息（首条认证过的报文到达之前）
+     */
     [[nodiscard]] inline bool isUnspecifiedQuicPathKey(const QuicPathKey &pathKey) noexcept
     {
         return pathKey == QuicPathKey{};

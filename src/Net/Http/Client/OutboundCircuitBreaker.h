@@ -52,6 +52,11 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 熔断配置
+         *
+         * @details 每一项都是判据的阈值而不是调参旋钮的集合：连续失败数决定灵敏度、开闸时长决定
+         *          一次误判的代价、半开探测数与成功数决定恢复的谨慎程度。默认值取「保守」一侧
+         *          （5 条才开闸、30 秒才试探），因为对上游误判的代价高于多付一小段失败请求的钱。
+         *          maximumTrackedEndpoints 是唯一与正确性无关的项，它只封顶内存
          */
         struct Configuration
         {
@@ -137,7 +142,13 @@ namespace AsynGyanis::Net
         [[nodiscard]] static std::string_view stateName(State state) noexcept;
 
     private:
-        /// 一个端点的健康账
+        /**
+         * @brief 一个端点的健康账
+         * @details 六个字段是同一台状态机的全部记忆：判据（consecutiveFailures）与阶段（state、
+         *          openedAt）之外，还留着半开期两个计数（inFlightProbes、halfOpenSuccesses）——
+         *          它们不能并进 consecutiveFailures，否则一条探测失败就会把「半开已成功几次」抹掉。
+         *          lastTouched 不参与判据，只服务于有界淘汰
+         */
         struct EndpointHealth
         {
             std::size_t       consecutiveFailures{0}; ///< 连续失败条数（一次成功即清零）

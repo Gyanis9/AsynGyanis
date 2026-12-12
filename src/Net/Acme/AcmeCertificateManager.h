@@ -42,6 +42,13 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次签发或续期之后的落点
+     *
+     * @details 把「盘上是什么」与「这一轮做了什么」放在一起交回，而不是只回一个路径：签发流程的
+     *          调用方要根据 wasIssued 决定要不要打印一次「新签」、要不要重置退避计数，光看文件时间戳
+     *          分不清「刚写下去的」与「本来就在那儿的」。
+     *          两个路径都是最终位置（不是临时文件）：原子替换完成后这里写的就是能直接加载的那份，
+     *          调用方不必再拼一次文件名。expiry 取叶证书的 notAfter，中间证书的到期更晚，按它算会
+     *          让续期比应有的时间晚
      */
     struct ASYN_NET_API AcmeIssuedCertificate
     {
@@ -53,6 +60,12 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 证书自动化的可读状态，供健康端点与运维读数
+     *
+     * @details 这一层只报「发生过什么」，不报「接下来怎么做」：退避门槛、下一轮何时醒、是否需要
+     *          装回，都各有自己的读取口（backoffGateUnixSeconds / nextRenewalDelay / isReloadPending），
+     *          这里只是把它们在同一时刻的值摊平，供健康端点一次性取走。
+     *          刻意不复用签发流程内部的计数器：那几本账是流程驱动的（成功一次加一），而这里要的是
+     *          「外部看到几次成功/失败」，两者在拒收配置那条路径上并不等价
      * @note 各计数是原子量、lastFailureMessage 走加锁快照：跨线程读安全，但「读到的一对数」
      *       之间不保证原子关系（要看严格配对就订阅签发完成点）
      * @note 这三条计数同时挂在 `Core::ProcessMetricsRegistry` 上，抓 `/metrics` 就能看见
@@ -110,6 +123,14 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 运维层的配置
+         *
+         * @details 路径全部由使用方指定，本类不猜任何默认落点：证书装在哪条路径决定了 TlsContext
+         *          按什么路径重读，猜错就会写出「重装成功但服务还在用旧文件」这种现场。算法、间隔与
+         *          超时都给默认值，因为它们的取舍是同一个（保守、可预期），而路径没有这种共同取舍。
+         *          账户相关的四项（accountKeyFile / accountStateFile / directoryUrl / contactEmailAddress）
+         *          一起决定「这轮是复用已有账户还是新建」：accountStateFile 存在就读回其中的 URL，
+         *          不存在则按其余三项去注册——所以它们在部署后不应单独改动。
+         *          这是一个纯数据包，构造时不校验：校验发生在签发流程的入口，失败按一次失败轮次记账
          */
         struct Configuration
         {
@@ -219,7 +240,11 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] std::chrono::milliseconds nextRenewalDelay() const noexcept;
 
-        /// 自证令牌的暂存处（观测与用例读它，写入由签发流程负责）
+        /**
+         * @brief 自证令牌的暂存处（观测与用例读它，写入由签发流程负责）
+         * @return const AcmeHttp01ChallengeStore & 本对象持有的那份暂存处；引用随本对象存活，
+         *         调用方不得在管理器析构后继续持有；内容随时可能被签发流程改写，只读视图不承诺稳定
+         */
         [[nodiscard]] const AcmeHttp01ChallengeStore &challengeStore() const noexcept;
 
     private:

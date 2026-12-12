@@ -31,6 +31,13 @@ namespace AsynGyanis::Core
 
     /**
      * @brief TLS socket 包装类，提供异步 SSL 握手、加密读写接口
+     *
+     * @details 本层只做一件事：把 OpenSSL 的 WANT_READ/WANT_WRITE 翻译成协程让出，协议层面的取舍
+     *          （版本、套件、证书校验）全部留在 TlsContext 里。因此它必须独占底层 socket——读写各由
+     *          一条协程推进，而 OpenSSL 规定一次停在 WANT_WRITE 的写不许被 SSL_read 插队（否则同一段
+     *          明文在线上会出现两份），这条禁令只有同时握有读写两侧状态的本层才能守（见 m_isWritePending）。
+     *          代价是这一层不能被当作通用字节流随意并发调用：方向上的互斥是内建的，调用方不必也不该
+     *          自己再加锁
      * @note 必须先用 handshake() 完成握手，之后才能用 asyncReceive()/asyncSend()
      */
     class ASYN_CORE_API TlsSocket
@@ -205,6 +212,11 @@ namespace AsynGyanis::Core
          */
         void requireLiveContext(std::string_view operationName) const;
 
+        /**
+         * @brief unique_ptr 的删除器：按 OpenSSL 的收口顺序关闭并释放 SSL 对象
+         * @details 做成空类而不是函数指针，是为了让 unique_ptr 不因删除器而多占体积；具体收口顺序
+         *          放在 TlsSocket.cpp（见 operator() 的说明），不出现在这份公开头的包含链上
+         */
         struct SslDeleter
         {
             /**

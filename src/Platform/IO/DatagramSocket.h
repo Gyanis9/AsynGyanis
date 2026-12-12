@@ -52,10 +52,27 @@ namespace AsynGyanis::Platform
 
         DatagramSocket() = default;
 
+        /**
+         * @brief 关闭套接字并交还描述符
+         * @details 本类只持有一个描述符，析构就是 close()：先置无效再关，重复析构不会二次关闭。
+         *          已搬走的对象（描述符为负）走到这里什么也不做。
+         */
         ~DatagramSocket();
 
+        /**
+         * @brief 移动构造：把描述符与两个开关原样接管过来
+         * @param other 源对象；搬完其描述符置无效，析构时不再关闭这个套接字
+         * @note ecnFieldVisible / isDoNotFragmentSet 必须一并搬走：它们是这个描述符在内核侧的状态，
+         *       留一份旧值在源对象上会让「本端是否在读 ECN 字段」出现两个互相矛盾的答案
+         */
         DatagramSocket(DatagramSocket &&other) noexcept;
 
+        /**
+         * @brief 移动赋值：先关闭自己手上的套接字，再接管源对象的
+         * @param other 源对象；搬完其描述符置无效
+         * @return DatagramSocket & 本对象
+         * @note 自赋值是安全的（先判同再动手），也不会把描述符关两遍
+         */
         DatagramSocket &operator=(DatagramSocket &&other) noexcept;
 
         DatagramSocket(const DatagramSocket &) = delete;
@@ -190,6 +207,12 @@ namespace AsynGyanis::Platform
         /**
          * @brief 一次批次收包里的一个槽位：自带缓冲与容量，收齐后连来源地址一起交回
          * @note buffer 与 capacity 由调用方准备并保持到本批收完；本层不分配也不持有
+         *
+         * @details 槽位是「调用方的缓冲 + 本层填的输出」两半拼起来的：入参那一半（buffer / capacity）
+         *          在调用期间只读，出参那一半（peerAddress / receivedByteCount / ecnCodepoint）由本层写。
+         *          这样每次批次收包不必在库内另留一块缓冲，QUIC 那种「一轮攒几十个报文」的场景
+         *          也就不会把上一轮的报文挤掉——缓冲够不够是调用方按 kMaximumDatagramBytes 自己算的账。
+         *          代价是出参不能跨调用复用：本层不重置槽位，未交付的那几格保持调用方给的原样。
          */
         struct BatchSlot
         {
@@ -245,6 +268,10 @@ namespace AsynGyanis::Platform
         /**
          * @brief 一次批次发包里的一条：目标地址 + 一段完整报文
          * @note 缓冲由调用方持有，必须活到本次批次调用返回；本层不复制也不接管
+         *
+         * @details 与 BatchSlot 只差一半：发包不需要回填任何结果，所以每条只是一份「地址 + 报文」的视图。
+         *          条目里自带地址（而不是整批共用一个对端）是为了让一次 sendmmsg 能同时喂给不同对端，
+         *          QUIC 的连接迁移与路径探测正是这种形状。
          */
         struct BatchSendItem
         {

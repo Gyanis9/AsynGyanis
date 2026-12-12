@@ -132,13 +132,22 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 本端在 SETTINGS 里公布的能力
+         *
+         * @details 这些值只在本端控制流的 SETTINGS 帧里公布一次，公布后不可改（RFC 9114 §7.2.4 不允许
+         *          重发）。因此它们描述的是「本端愿意接受什么」，而不是「本端现在状态如何」——运行时
+         *          还剩多少表容量、还能阻塞几条流都不在这里，那些由握手的 1-RTT 参数各自约束。
+         *          写成可整体替换的 POD 结构而不是散落在构造函数参数上，是为了让「一套能力」能被测试与
+         *          配置一次性给全：调用方只改自己关心的那一项，其余保持默认。
          */
         struct LocalSettings
         {
             std::size_t qpackMaximumTableCapacityByteCount{4096};      ///< 本端解码侧动态表容量上限（RFC 9204 §5.1）
             std::size_t qpackMaximumBlockedStreamCount{100};           ///< 本端允许同时阻塞的头块数（RFC 9204 §5.2）
             std::size_t maximumFieldSectionSizeByteCount{64U * 1024U}; ///< 本端愿收的最大头段字节数（RFC 9114 §4.2.2）
-            std::size_t maximumFrameByteCount{8U * 1024U * 1024U};     ///< 单个帧能缓冲的上限，见 @warning
+            /// 单个帧能缓冲的上限：按「帧头 + 载荷」的总长算，同时用作该流读取器的内部缓冲封顶。
+            /// 它只挡「单帧过大」，不挡「一帧接一帧把流撑爆」——那由持有额度与正文长度声明各自约束；
+            /// 放弃一条流时可能残留的缓冲也是这个量级，墓碑上限因此与它一起决定最坏驻留内存
+            std::size_t maximumFrameByteCount{8U * 1024U * 1024U};
             bool        isExtendedConnectEnabled{true};                ///< 是否支持 RFC 9220 的扩展 CONNECT
             std::size_t maximumRetainedAbandonedStreamCount{4096};     ///< 本地已放弃入站流的墓碑上限；超过按 H3_EXCESSIVE_LOAD 收口连接，0 表示第一条墓碑就收口（不是不限）
         };
@@ -183,12 +192,15 @@ namespace AsynGyanis::Net
         Http3Connection &operator=(const Http3Connection &) = delete;
 
         /// 三条本端单向流是否都开出来并绑好了
+        /// @return true 三条流都已开出且流号绑定完毕；false 表示连接建不起来，此后不应再用本对象
         [[nodiscard]] bool isUsable() const noexcept;
 
         /// 连接是否已作废：作废之后除了取走最后的待发字节与销毁，没有别的合法动作
+        /// @return true 连接已因协议错误、对端 GOAWAY 或关键流被关而收口
         [[nodiscard]] bool isBroken() const noexcept;
 
         /// 作废原因对应的线上错误码；未作废时为 H3_NO_ERROR
+        /// @return Http3ErrorCode 要写进 QUIC 关闭帧的码；未作废时恒为 H3_NO_ERROR，故不能拿它当存活判据
         [[nodiscard]] Http3ErrorCode connectionErrorCode() const noexcept;
 
         /**
@@ -324,6 +336,7 @@ namespace AsynGyanis::Net
         [[nodiscard]] QpackStatus beginGracefulDrain();
 
         /// 是否已发出排空通告（通告之后到达的新请求流一律拒绝）
+        /// @return true 本端已发出排空通告；此后仍可收完已受理的流，但不再接新请求
         [[nodiscard]] bool isDraining() const noexcept;
 
         /**
@@ -358,7 +371,21 @@ namespace AsynGyanis::Net
             StreamAbandoned   ///< 回调在处理某一帧时放弃了当前流，状态已由本函数回收
         };
 
-        /// 一条对端流的帧交错状态（控制流与请求流共用同一形状）
+        /**
+         * @brief 一条对端流的帧交错状态（控制流与请求流共用同一形状）
+         *
+         * @details 控制流与请求流的差别全在「怎么解释字节」上，而「攒到了哪些字节、读到哪一步、还有
+         *          多少额度没还」是同一套账，所以只留一份状态结构、按流号索引。三个指针各管一段判据：
+         *          reader 切帧，validator 判入站头段，responseValidator 判本端写出去的头段——入站与出站
+         *          的规则不同（Request 种类与 Response 种类），且两者都要跨头段与尾段累积状态，
+         *          因此不能共用一份判定器。
+         *          记账分两本：fedByteCount 是交给读取器的字节总量（含帧头与被丢弃的帧），creditedByteCount
+         *          是已经还给对端的量，两者之差就是本端压在手里的额度；DATA 载荷要等上层真正消费掉才还，
+         *          所以它单独由 receivedBodyByteCount 与接收方决定何时归还。
+         *          各种 is* 标志记录的是「这条流走到哪一步」：它们合起来把「什么都没收到」「只收到 1xx」
+         *          「头段被拒」「对端已收尾但本端未收尾」这些收尾文案区分开，少一个就分不清排查方向。
+         *          本结构按值随流一起建、随流一起毁：流被放弃时整份状态留到安全点再释放，见 isAbandoned
+         */
         struct StreamState
         {
             std::optional<Http3FrameReader>       reader;    ///< 该流的帧读取器，上限按本端配置建
@@ -392,7 +419,15 @@ namespace AsynGyanis::Net
             bool isAbandoned{false};     ///< 已因错误重置，不再产生任何事件
         };
 
-        /// 一条流的待发字节
+        /**
+         * @brief 一条流的待发字节
+         *
+         * @details 缓冲按值留在这里，而不是交给传输层的待发队列：传输层的队列有上界，对端长期不授
+         *          窗口时会拒收（见 retainUnsentOutboundBytes），而被拒的那段字节既不能丢（丢就是截断
+         *          响应）也不该在本类之外另存一份。sentByteCount 是「已交出去多少」的游标：续交从它起手，
+         *          不必把余量再拷一份，所以一趟没交完也只是一次指针推进。
+         *          代价是这段缓冲在本流收尾前一直驻留，长度由本类按业务侧写入量控制
+         */
         struct OutboundStream
         {
             std::string bytes{};            ///< 待发缓冲；`sentByteCount` 之前的那段已经交给传输层（它自己留重传副本）

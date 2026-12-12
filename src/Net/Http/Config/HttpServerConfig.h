@@ -25,15 +25,6 @@ namespace AsynGyanis::Net
     inline constexpr std::string_view kHttpServerConfigSection = "server";
 
     /**
-     * @brief 一台 HTTP 服务器的可配置项集合。
-     *
-     * @details 每个字段的默认值与对应结构体的默认值一致，因此配置里只写要改的那几项即可，
-     *          没写的键保持默认——这也让「升级后新增的键」在旧配置上自动取到合理取值。
-     * @note 其中 `limits`（超时与单连接请求上限）可由 `HttpServer::setLimits()` / `HttpsServer::setLimits()`
-     *       在运行期整体换代，只影响此后新建的连接；其余项与端点开关仍在 start() 之前落定。
-     * @see readHttpServerConfiguration(), HttpServerLimits, HttpParserLimits
-     */
-    /**
      * @brief 每监听器并发连接上限的内置默认值
      * @details 取有限值而不是 0：不限并发等于把连接表与每连接的缓冲交给对端，而默认值长得像「已经配好了」
      *          是最难发现的那类配置事故。要真的不限，显式写 0（语义没变，只是不再由默认值给）。
@@ -48,6 +39,15 @@ namespace AsynGyanis::Net
      */
     inline constexpr std::size_t kDefaultMaximumConnectionsPerIp = 256;
 
+    /**
+     * @brief 一台 HTTP 服务器的可配置项集合。
+     *
+     * @details 每个字段的默认值与对应结构体的默认值一致，因此配置里只写要改的那几项即可，
+     *          没写的键保持默认——这也让「升级后新增的键」在旧配置上自动取到合理取值。
+     * @note 其中 `limits`（超时与单连接请求上限）可由 `HttpServer::setLimits()` / `HttpsServer::setLimits()`
+     *       在运行期整体换代，只影响此后新建的连接；其余项与端点开关仍在 start() 之前落定。
+     * @see readHttpServerConfiguration(), HttpServerLimits, HttpParserLimits
+     */
     struct ASYN_NET_API HttpServerConfiguration
     {
         HttpServerLimits limits{};                                                 ///< 连接级限额：超时与单连接请求数上限

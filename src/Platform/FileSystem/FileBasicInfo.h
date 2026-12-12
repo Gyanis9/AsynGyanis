@@ -21,6 +21,12 @@ namespace AsynGyanis::Platform
 {
     /**
      * @brief 来自同一次底层查询的文件基本信息
+     * @details 四项刻意从一次查询里一起来：静态文件服务每个请求都要判「这个文件变了没有」，逐项问
+     *          std::filesystem 等于每条请求多开几次文件（见 queryFileBasicInfo 的 @details）。
+     *          代价是这个结构只能是快照——它描述查询那一刻的文件，之后文件被替换也不会自己更新，
+     *          要新值就再查一次。
+     *          判缓存命中时四项要一起看，尤其 identityTag：只比大小与修改秒会漏掉「同长度、同一秒内
+     *          原子替换」这种情形，具体到各平台能认出什么见该成员的 @details
      */
     struct ASYN_PLATFORM_API FileBasicInfo
     {

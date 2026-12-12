@@ -109,6 +109,8 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 摊到本进程的一份限流口径
+     * @details 两个字段必须成对下发：桶容量小于 1 时 TokenBucket 构造即失败，而速率是 0 又表示
+     *          不限流，两者不能各自取舍。所以摊分结果用结构体带出，而不是由调用方分两次问
      */
     struct ASYN_NET_API PerProcessRateLimit
     {

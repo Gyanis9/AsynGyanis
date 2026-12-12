@@ -26,6 +26,13 @@ namespace AsynGyanis::Core
 {
     /**
      * @brief 事件循环上的数据报套接字
+     *
+     * @details 本类只是事件循环上的外壳：绑定、选项设置与收发都委托给 `Platform::DatagramSocket`，
+     *          自己管的是把「可读/可写」接到 `IoWatcher` 上。recvmmsg 批收、ECN 读取、DF 位这些
+     *          平台差异全落在平台层，这里不透传它们的细节。
+     *          不拉一个与 `AsyncSocket` 共用的基类：数据报没有连接态、没有流控、也没有半关闭，
+     *          一次收发就是一条报文，共用基类只会把流式的语义强加过来。
+     *
      * @note 报文是整条收发：内核不会把一条报文切开，因此发不下时等可写后整条重发，
      *       接收也要连同来源地址一起交回
      * @warning 与其它循环对象同一条线程契约：只在所属事件循环线程上创建、使用与关闭
@@ -44,8 +51,20 @@ namespace AsynGyanis::Core
 
         ~AsyncUdpSocket() = default;
 
+        /**
+         * @brief 移动构造：接手另一个外壳的事件循环、套接字与常驻注册对象
+         * @param other 被移动的对象，之后处于「描述符已交出」的无效状态
+         * @note 注册对象一并搬走：`IoWatcher` 与描述符是一对，把它留在原对象里，原对象析构时
+         *       会替新对象注销那条注册，挂在可读/可写上的等待者就再也醒不过来
+         */
         AsyncUdpSocket(AsyncUdpSocket &&other) noexcept;
 
+        /**
+         * @brief 移动赋值：丢弃自己当前的套接字与注册对象，再接手另一个外壳的
+         * @param other 被移动的对象
+         * @return AsyncUdpSocket& 自身
+         * @note 先判自赋值：无条件往下走会把自己清空，随后再「接手」一份已经空掉的成员
+         */
         AsyncUdpSocket &operator=(AsyncUdpSocket &&other) noexcept;
 
         AsyncUdpSocket(const AsyncUdpSocket &) = delete;
@@ -65,10 +84,6 @@ namespace AsynGyanis::Core
         [[nodiscard]] int fileDescriptor() const noexcept;
 
         /**
-         * @brief 取本端绑定地址
-         * @return Platform::SocketAddress 本端地址；无效套接字返回未设置的地址
-         */
-        /**
          * @brief 打开「把收到数据报的 IP ECN 字段交上来」，并回报本端到底读不读得到
          * @details 读不到时（Windows）返回 false，调用方据此决定 ACK 里要不要带 ECN 计数——
          *          RFC 9000 §13.4.1 明确允许读不到的端点不报，硬报一份全 0 的计数反而会让对端
@@ -78,6 +93,7 @@ namespace AsynGyanis::Core
         [[nodiscard]] bool enableEcnFieldVisibility() noexcept;
 
         /// 本端现在是否读得到收到数据报的 ECN 字段
+        /// @return true 表示拿到的是内核给的真实取值；false 表示这条报文的 ECN 位一律按 0 交回
         [[nodiscard]] bool isEcnFieldVisible() const noexcept;
 
         /**
@@ -90,12 +106,25 @@ namespace AsynGyanis::Core
         [[nodiscard]] bool enableDoNotFragment() noexcept;
 
         /// 本端现在是否设了「不要在 IP 层分片」
+        /// @return true 表示 DF 位已设上、可以照常发 PMTU 探针；false 表示平台没接受这个设置
         [[nodiscard]] bool isDoNotFragmentSet() const noexcept;
 
+        /**
+         * @brief 取本端绑定地址
+         * @details 每次都问平台层，不做缓存：绑定时端口可能写的是 0（由内核挑一个空闲端口），
+         *          只有绑定之后问一次才拿得到真正落定的端口，缓存下来就是一个错的值。
+         * @return Platform::SocketAddress 本端地址；无效套接字返回未设置的地址
+         */
         [[nodiscard]] Platform::SocketAddress localAddress() const noexcept;
 
         /**
          * @brief 一次数据报接收的结果
+         *
+         * @details 把「收到几个字节」「谁发的」「内核带回来的错误码」「这条报文的 ECN 位」放进
+         *          同一个结构体，是因为它们只在同一次收包系统调用里互相自洽：拆成多个出参或事后
+         *          分几次查询，中间一插入别的事件就可能拼出「字节数来自一条报文、来源地址来自另一条」
+         *          这种根本不存在的组合。
+         *
          * @note 按值返回而不是写进调用方给的引用：本方法是惰性协程，调用方可能先拿到 Task、
          *       稍后才 await，那时那个实参（临时量或已离开作用域的局部对象）已经亡故
          */
@@ -145,6 +174,11 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一次批次收包的交付
+         *
+         * @details 只报「收到几条」与「错误码」，不重复报每条的字节数、来源与 ECN：那些已经由调用方
+         *          传进来的 `slots` 各自写回原位，再复制一份到结果里只是把同一份信息搬一次家。
+         *          条数为 0 有两种来历——一条都没等到（套接字关闭或循环停止）与确实收到 0 条——
+         *          分开它们的判据是错误码，与 `DatagramReceiveResult` 的「无码收场」同一口径。
          */
         struct DatagramBatchReceiveResult
         {
@@ -176,6 +210,10 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一次批次发包的交付
+         *
+         * @details 报文没有「部分写出」，所以发送侧唯一有意义的形状是前缀：第 k 条没交出去，后面的
+         *          也都不会交。调用方据此截掉已交出的前缀、只重试剩余部分即可——已交出的再发一遍，
+         *          对端就会收到两条。
          */
         struct DatagramBatchSendResult
         {

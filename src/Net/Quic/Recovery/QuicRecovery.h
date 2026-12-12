@@ -62,7 +62,14 @@ namespace AsynGyanis::Net
         Failed,
     };
 
-    /// 一个包里握手字节的区间，判丢之后调用方按它重发对应的 CRYPTO 帧
+    /**
+     * @brief 一个包里握手字节的区间，判丢之后调用方按它重发对应的 CRYPTO 帧
+     *
+     * @details 只记位置不记字节：握手流本身由握手层持有，恢复层若把字节也存一份，判丢时要同步两份
+     *          内容、确认时又要同步删两份，多出来的只是不一致的机会。半开区间 [beginOffset, endOffset)
+     *          与 CRYPTO 帧的偏移语义一致，一段可以直接交给重发路径，不必再对齐或拼接。
+     *          两个包可以各带一段相邻的区间（一条 CRYPTO 帧被拆进多个包），重发侧按合并后处理
+     */
     struct ASYN_NET_API QuicCryptoRange
     {
         std::uint64_t beginOffset{0}; ///< 该级别握手流上的起始偏移
@@ -110,7 +117,16 @@ namespace AsynGyanis::Net
         bool isPathMtuProbe{false};
     };
 
-    /// 一次确认处理的结果
+    /**
+     * @brief 一次确认处理的结果
+     *
+     * @details 一次 ACK 会同时决定好几件事：移出在途、判丢、RTT 采样、持久拥塞、ECN 拥塞事件。
+     *          这些判据互相看得到对方的中间状态，只能在一趟里算完；把结论摊在一份结构里交出，
+     *          是为了让调用方无法只取其中一项而漏掉另一项（例如只按 lost 重发，却没按
+     *          isPersistentCongestionDetected 重启窗口）。
+     *          代价是整批 QuicSentPacketInfo 按值带走（每包还含两条向量），确认帧很大时有一次拷贝；
+     *          恢复层不知道上层要不要那些区间，只能一并交出
+     */
     struct ASYN_NET_API QuicAcknowledgementUpdate
     {
         std::vector<QuicSentPacketInfo> acknowledged{};            ///< 本次新确认的包，按包号递增
@@ -138,9 +154,16 @@ namespace AsynGyanis::Net
         std::optional<QuicTime> ecnCongestionEventTime{};
     };
 
-    /// 定时器到期的处理结果
-    /// @note 这里没有持久拥塞那一格：§7.6.2 明写「A sender establishes persistent congestion after the
-    ///       receipt of an acknowledgment」，定时器这条出口只负责把新判丢并进那一段（`extendLossGap`）
+    /**
+     * @brief 定时器到期的处理结果
+     *
+     * @details 定时器只有一条出口，产出的形状也只有一个：要么「按时间阈值判丢了一批包，该重发」，
+     *          要么「没有可判的丢包，该发探测包」。两个分支互斥，所以 lost 与 isProbeTimeout 不会同时
+     *          有意义，lostSpace 与 probeSpace 也只有一个用得上——同一条连接不会在一趟里既判丢又探测，
+     *          那会把 PTO 退避与丢包计数混成一笔糊涂账。
+     * @note 这里没有持久拥塞那一格：§7.6.2 明写「A sender establishes persistent congestion after the
+     *       receipt of an acknowledgment」，定时器这条出口只负责把新判丢并进那一段（extendLossGap）
+     */
     struct ASYN_NET_API QuicRecoveryTimeoutAction
     {
         std::vector<QuicSentPacketInfo> lost{};                                 ///< 按时间阈值新判丢的包
@@ -149,7 +172,14 @@ namespace AsynGyanis::Net
         QuicRecoverySpace               probeSpace{QuicRecoverySpace::Initial}; ///< 探测包该用哪个空间
     };
 
-    /// RTT 估算的当前值，供用例断言与日志取用
+    /**
+     * @brief RTT 估算的当前值，供用例断言与日志取用
+     *
+     * @details 五个量是 §5.3 那一组状态量的快照，一次拷出而不是拆成五个 getter：分开取的两次调用之间
+     *          可能插进一次 ACK 处理，读到的组合彼此不属于同一时刻（例如 smoothed 已更新而 probeTimeout
+     *          还是旧的），用例据此断言就会随机失败。快照的形状也让日志能一行打全。
+     *          这些都是派生读数，改它们不影响恢复层——要改估算只有 updateRoundTripTime 一条路
+     */
     struct ASYN_NET_API QuicRoundTripTimeEstimate
     {
         QuicTime minimum{};      ///< min_rtt，不含对端报告的延迟
@@ -212,6 +242,7 @@ namespace AsynGyanis::Net
          * @brief 本端 ECN 验证走到哪一格了
          * @details 比「有没有在标」更准：Testing 与 Capable 都在标，区别是计数校验有没有通过；
          *          Failed 不标，原因可能是验证失败，也可能是外壳调过 `disableEcn()`（平台不支持）
+         * @return QuicEcnState 当前格位；Failed 只说明「不再标」，不区分失败原因，那要看日志
          */
         [[nodiscard]] QuicEcnState ecnState() const noexcept;
 
@@ -291,7 +322,17 @@ namespace AsynGyanis::Net
          */
         static constexpr std::size_t kEcnMinimumMarkedPacketCount = 10;
 
-        /// 一个空间的记账
+        /**
+         * @brief 一个空间的记账
+         *
+         * @details 三个包号空间各记一本，而不合用一张按包号索引的大表：判据与计数本来就以空间为单位
+         *          （§19.3.2 的 ECN 计数、§6.1 的判丢阈值都各算各的），混在一起后每条判据都要先按空间
+         *          过滤一遍，写错的代价是跨空间误判丢包。
+         *          unacknowledged 用有序 map 而不是哈希表：判丢要按包号顺序扫、要取最小未确认包号，
+         *          有序性本身就是判据的一部分；lossTime 留着最早可按时间阈值判丢的时刻，它同时是
+         *          nextDeadline 的输入，没有这一格就只能每趟重扫整张表；largestAcknowledged 是
+         *          §13.4.2.1 判断「本帧是否抬高最大确认值」的唯一依据
+         */
         struct SpaceState
         {
             std::map<std::uint64_t, QuicSentPacketInfo> unacknowledged{};      ///< 未确认的已发包，按包号有序
