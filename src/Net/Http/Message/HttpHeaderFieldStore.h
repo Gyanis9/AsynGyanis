@@ -194,7 +194,11 @@ namespace AsynGyanis::Net
         /// 清空全部记录与视图
         void clear() noexcept;
 
-        /// 是否一条记录都没有
+        /**
+         * @brief 是否一条记录都没有
+         * @return true 记录表为空；false 至少有一条（含只被覆盖过、未追加的记录）
+         * @note 看的是记录表而不是视图：视图按字段名去重合并过，清空记录后视图自然为空，反之不成立
+         */
         [[nodiscard]] bool empty() const noexcept
         {
             return m_fields.empty();

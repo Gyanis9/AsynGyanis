@@ -26,6 +26,11 @@ namespace AsynGyanis::Core
 
     /**
      * @brief 一场连接竞赛的胜者
+     *
+     * @details 套接字与地址一起交回，而不是只回套接字再用 getsockname() 反查：竞赛的地址是发起时自己
+     *          选的那个候选，与内核对端地址并不等价（NAT、多宿主下会不一致），而 SNI、日志与证书校验
+     *          用的都是前者。代价是结构体要拷一份地址，收益是胜者自带「赢在哪」这一信息，输家清场后
+     *          调用方仍能说清连的是谁。
      */
     struct ASYN_CORE_API ConnectedCandidate
     {

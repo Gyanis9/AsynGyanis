@@ -1236,7 +1236,14 @@ namespace AsynGyanis::Database::Queryable
         /// 本次查询要显式装载的关系（`then()` 登记）：见 RelationLoader 的说明
         std::vector<RelationLoader> m_relationLoaders;
 
-        /// 一次 `include()` 的取数侧处理器：JOIN 的投影怎么拆、拆出来的行挂到哪个成员
+        /**
+         * @brief 一次 `include()` 的取数侧处理器：JOIN 的投影怎么拆、拆出来的行挂到哪个成员
+         *
+         * @details 把「怎么拆投影」「拆出来挂哪」「会不会乘开父行」三件事收进一个结构，是因为它们在
+         *          取数阶段必须同时可见：拆法决定列序，列序决定挂载点取哪一列，而一对多会让同一条父行
+         *          出现多次、需要额外的折叠动作。拆成三个并列参数则每次调用都得把三者对齐着传，容易错位。
+         *          代价是每次 `include()` 都构造一份，因此三个成员都是轻量函数对象加一个 bool。
+         */
         struct IncludeProcessor
         {
             /// 每行调用一次：把带前缀的关联列拆成一个对象挂到行上。

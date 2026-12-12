@@ -30,6 +30,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief QPACK 静态表的一项（RFC 9204 附录 A）
+     *
+     * @details 用 string_view 指进编译期常量而不是各自持有一份 string：表是常量、项数上千，逐项分配
+     *          既拖慢启动也浪费堆，而静态表的生命期就是进程，视图不会悬空。代价是本结构只能用于
+     *          指向常量区的表——动态表那边必须用真正持有字节的类型，两者因此不能共用这一项类型。
      */
     struct ASYN_NET_API QpackStaticTableEntry
     {

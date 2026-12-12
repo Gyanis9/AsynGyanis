@@ -107,6 +107,12 @@ namespace AsynGyanis::Platform
     private:
         /**
          * @brief 单个监听目录的上下文记录
+         *
+         * @details 目录句柄、事件句柄、OVERLAPPED 与读缓冲打包在一处，是因为一次异步目录读的全部状态
+         *          都必须活到完成通知回来为止：OVERLAPPED 的地址被内核持有、缓冲也由内核写入，任何一项
+         *          提前析构或搬家都会让完成例程写到野地址。容器因此选 deque 这类节点稳定的结构而不是
+         *          vector——扩容搬动正在被内核引用的 OVERLAPPED 是未定义行为。isDead 在重试耗尽后置位，
+         *          让上层能把「已失效」与「暂时没事件」分开处理。
          */
         struct WatchEntry
         {

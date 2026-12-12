@@ -72,6 +72,10 @@ namespace AsynGyanis::Net
     public:
         /**
          * @brief 服务端配置
+         *
+         * @details 全部由构造时一次性读入、进程内不再改：配置项之间互相牵制（会话票据密钥文件数与
+         *          ticket 轮换窗口、初始流控与上限校验），允许中途逐项修改就要处理「改到一半不合法」的
+         *          中间态。代价是改配置得重建服务器，而这本就是重载场景，走的是新进程/新对象而非热改。
          */
         struct Configuration
         {
@@ -228,6 +232,12 @@ namespace AsynGyanis::Net
          */
         QuicServer(Core::EventLoop &eventLoop, Configuration configuration, Platform::DatagramSocket adoptedBoundSocket);
 
+        /**
+         * @brief 析构：先停接受、再把在途连接与监听句柄一并收掉
+         * @details 顺序不能反：先关监听句柄会让已接下的连接失去「服务器还在」的依据，而先析构连接表
+         *          则可能让正在回包的连接看到悬空的服务端指针。因此这里是「停发新连接 → 收已有连接 →
+         *          放监听」的顺序，代价是析构可能要比最后一条连接的收尾多等一轮事件。
+         */
         ~QuicServer();
 
         QuicServer(const QuicServer &) = delete;
@@ -312,9 +322,17 @@ namespace AsynGyanis::Net
          *       原对象，是为了不让在途会话读到半新半旧的组合）。
          * @see HttpServerLimits, setParserLimits(), limits()
          */
+        /**
+         * @brief 设置连接级限额并立即对已建连接生效
+         * @param limits 新的限额；只影响之后的判定，不回收已经超出的连接
+         */
         void setLimits(HttpServerLimits limits);
 
-        /// 当前生效的连接级限额（构造时 `Configuration::serverLimits` 那份，或最后一次 setLimits()）
+        /**
+         * @brief 当前生效的连接级限额
+         * @return 构造时 `Configuration::serverLimits` 那份，或最后一次 setLimits() 设的值
+         * @note 返回快照而非引用：限额可在任意线程被改，引用会在下一次写入时失效
+         */
         [[nodiscard]] HttpServerLimits limits() const;
 
         /**
@@ -326,7 +344,11 @@ namespace AsynGyanis::Net
          */
         void setParserLimits(HttpParserLimits limits);
 
-        /// 当前生效的解析上限
+        /**
+         * @brief 当前生效的解析上限
+         * @return 由连接级限额换算来的解析参数（头部块、正文与行上限），随 setLimits() 一起变
+         * @note 与 limits() 分开取，是因为解析器只需要这几项，不必把整份限额传进每一条连接的状态机
+         */
         [[nodiscard]] HttpParserLimits parserLimits() const;
 
         /**
@@ -563,6 +585,11 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 单来源准入的一次判定：名额租约与「被拒」两个出口
+         *
+         * @details 用「租约是否为空」与「是否被拒」两个独立字段而不是一个三态枚举，是因为两者的来源
+         *          不同：租约为空可能是没配限额器、也可能取不到来源键，而被拒只会来自闸门本身；把原因
+         *          混进一个枚举就得为每种「为什么没租约」加一个取值。代价是调用方要记得先看 isRefused
+         *          再决定是否继续，而不是靠枚举穷举。
          */
         struct PerIpAdmission
         {

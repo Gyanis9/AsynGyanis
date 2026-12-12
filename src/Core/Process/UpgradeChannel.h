@@ -40,6 +40,10 @@ namespace AsynGyanis::Core
 
     /**
      * @brief 一次交接没谈成：类别供分支，文案供人看
+     *
+     * @details 把「程序读的类别」与「人看的文案」分开而不是只留一个字符串：监督者要按类别决定重试换代
+     *          还是就地放弃，从文案里回解析类别是脆弱的；而排查时又只有文案能说清地址、错误码与预算。
+     *          代价是两条信息得同时维护，新增类别时要记得在文案里补齐对应分支。
      */
     struct ASYN_CORE_API UpgradeHandoffError
     {
@@ -81,6 +85,11 @@ namespace AsynGyanis::Core
         UpgradeChannel(const UpgradeChannel &)            = delete;
         UpgradeChannel &operator=(const UpgradeChannel &) = delete;
 
+        /**
+         * @brief 移交接手通道：句柄与套接字路径一并转给新对象，来源对象退化为空通道
+         * @param other 被移走的通道；移动后它不再持有任何一端，析构时不会再去关别人的套接字
+         * @note 只移句柄不移语义：已经挂着的那条等待不会跟着转，交接仍在途时移动本对象由调用方负责收拾
+         */
         UpgradeChannel(UpgradeChannel &&other) noexcept;
 
         UpgradeChannel &operator=(UpgradeChannel &&other) noexcept;

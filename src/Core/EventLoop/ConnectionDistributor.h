@@ -83,7 +83,14 @@ namespace AsynGyanis::Core
         [[nodiscard]] std::size_t distributedCount() const noexcept;
 
     private:
-        /// 一个工作循环与它的接手动作
+        /**
+         * @brief 一个工作循环与它的接手动作
+         *
+         * @details 循环与接手动作绑在一个结构里，而不是让分发器自己 switch：分发策略（轮转、最少连接…）
+         *          只需要产出「谁、怎么接」这两个值，不必知道接手动作的细节；加一种接手方式也只改这里。
+         *          循环是非拥有的裸指针——循环池的生死由外层负责，分发器只借用，代价是池先于分发器析构
+         *          就会悬空，这一前提由两边的构造顺序保证。
+         */
         struct Worker
         {
             EventLoop *loop{nullptr}; ///< 目标循环（非拥有）

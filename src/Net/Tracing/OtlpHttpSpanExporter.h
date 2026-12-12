@@ -60,6 +60,10 @@ namespace AsynGyanis::Net
     public:
         /**
          * @brief 出口参数
+         *
+         * @details 全部按值收进构造、进程内只读：出口只有一个消费者（本类的循环线程），没有第二个线程需要
+         *          中途改它，因此不设 setter。代价是换 endpoint 或超时都得换一个出口对象，而重建会丢掉
+         *          队列里还没发出去的批——这正是收尾走 shutdownTimeout 而不是直接换对象的原因。
          */
         struct Configuration
         {
@@ -145,7 +149,13 @@ namespace AsynGyanis::Net
         [[nodiscard]] std::string lastFailureReason() const;
 
     private:
-        /// @brief 队列里待发的一个正文（连同它的字节，协程帧持有期间视图要有效）
+        /**
+         * @brief 队列里待发的一个正文
+         *
+         * @details 连字节一起持有，而不是在队列里存一个视图：批从入队到发出之间会跨若干次挂起，生产者
+         *          早已返回、视图指向的缓冲可能已被复用，只有自己持有这份字节才谈得上「入队即安全」。
+         *          代价是每批正文在队列驻留期间占一份拷贝。
+         */
         struct PendingBatch
         {
             std::string body{}; ///< 已渲染好的 OTLP 正文
@@ -160,11 +170,19 @@ namespace AsynGyanis::Net
         class WakeupAwaiter
         {
         public:
+            /**
+             * @brief 建等待器：只需指回出口，挂起时从出口取队列与句柄槽
+             * @param exporter 所属出口；引用必须活得比本等待器长（它由协程帧持有，帧由出口的循环线程
+             *        恢复与销毁，因此这个前提在正常路径下成立）
+             */
             explicit WakeupAwaiter(OtlpHttpSpanExporter &exporter) noexcept : m_exporter(exporter)
             {
             }
 
-            /// @brief 已经有活（或该停了）就不挂起
+            /**
+             * @brief 已经有活（或该停了）就不挂起
+             * @return true 当场继续跑（队列非空或已进入收尾）；false 交给 await_suspend 去挂
+             */
             [[nodiscard]] bool await_ready() const noexcept;
 
             /**

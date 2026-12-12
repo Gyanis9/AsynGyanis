@@ -18,13 +18,26 @@
 #include <vector>
 namespace AsynGyanis::Net
 {
-    /// 一条已解析的响应头部
+    /**
+     * @brief 一条已解析的响应头部：状态码与原因短语
+     *
+     * @details 只保留状态行里两个语义位，且都是「原样转述对端」：204 与 304 这类「无正文」的语义不折进来，
+     *          去留存哪一份判据由消费方按自己的复用模型决定。状态码用 int 而非枚举，是因为本类要能报出
+     *          未登记在案的三位扩展码（RFC 9110 §15），枚举一开就得为「未来码」留一格，反而丢掉原值。
+     */
     struct ASYN_NET_API ParsedStatus
     {
         int         statusCode{0};
         std::string reasonPhrase;
     };
-    /// 响应解析结果
+    /**
+     * @brief 一条响应解析完成后可见的全部事实：状态行、头部、正文与尾部字段
+     *
+     * @details 打成一个值而不是在解析器上开多个取值口，是为了让调用方只握住一份快照：解析器随后被复用
+     *          或析构都不影响已经取走的结果，交给下游（连接复用判定、重试决策）时也不必回指解析器。
+     *          代价是这份结构整块持有正文字节，大正文会多一次驻留；想省掉这次复制就先用 takeBody() 把
+     *          正文取走，再让 result() 里的 body 留空。
+     */
     struct ASYN_NET_API HttpResponseInfo
     {
         int                                              statusCode{0};
@@ -36,6 +49,13 @@ namespace AsynGyanis::Net
         /// 混进头部就让消费方分不清「请求时就定的属性」与「收完正文才知道的结果」
         std::vector<std::pair<std::string, std::string>> trailers;
     };
+    /**
+     * @brief 出站侧收到 1xx 时该按哪一档处置
+     *
+     * @details 分档的唯一依据是「这条连接的 HTTP 报文边界还在不在」：101 之后协议已经换成别的，不会再
+     *          有一条 HTTP 响应，所以它必须算作本次请求的结局；其余 1xx 只是招呼，连接仍在 HTTP 语义下，
+     *          丢掉继续等最终响应。只设两档是刻意的——多一格就等于允许调用方对未登记的 1xx 自行发明处置。
+     */
     enum class ASYN_NET_API OutboundInformationalDisposition
     {
         DiscardAndWaitForFinal, ///< 招呼过后继续等最终响应：100 Continue 与 103 Early Hints 这一族
@@ -76,9 +96,12 @@ namespace AsynGyanis::Net
         /// 头部块净字节上限（名 + 值，不含分隔与 CRLF）：与服务端同档
         static constexpr std::size_t kDefaultMaximumHeaderBlockByteCount = HttpParserLimits{}.maximumHeaderBlockLength;
 
-        /// 单行上限（状态行、头部行、分块大小行共用）：一行永不含 CRLF 的字节流会让行缓冲
-        /// 无界增长；闸门跟着「缓冲真要增长」那一步下判，量的是行体（不含 CRLF），与入站解析器
-        /// 同一把尺（见 HttpParser::takeLine 与 HttpHeaderRules.h）
+        /**
+         * @brief 单行上限（状态行、头部行、分块大小行共用）
+         * @details 一行永不含 CRLF 的字节流会让行缓冲无界增长；闸门跟着「缓冲真要增长」那一步下判，
+         *          量的是行体（不含 CRLF），与入站解析器同一把尺（见 HttpParser::takeLine 与
+         *          HttpHeaderRules.h）。
+         */
         static constexpr std::size_t kDefaultMaximumLineByteCount = HttpParserLimits{}.headerLineLengthLimit();
 
         /**
@@ -99,17 +122,26 @@ namespace AsynGyanis::Net
 
         /// 喂入数据，返回本轮消费的字节数（返回 0 表示需要更多数据）
         std::size_t feed(std::string_view data);
-        /// 解析是否已完成（所有期望的正文都收到了）
+        /**
+         * @brief 解析是否已完成（所有期望的正文都收到了）
+         * @return 收齐一条完整响应时为 true；进入 Failed 阶段后恒为 false
+         */
         [[nodiscard]] bool isComplete() const noexcept
         {
             return m_stage == Stage::Complete;
         }
-        /// 当前状态是否为失败
+        /**
+         * @brief 当前状态是否为失败
+         * @return 报文不合规或正文越出上限时为 true，此后本解析器不再推进
+         */
         [[nodiscard]] bool hasFailed() const noexcept
         {
             return m_stage == Stage::Failed;
         }
-        /// 取解析结果（仅有在 isComplete() 为 true 时内容完整）
+        /**
+         * @brief 取解析结果
+         * @return 解析器内部持有的响应快照；只有 isComplete() 为 true 时内容才完整，其余阶段读到的是半成品
+         */
         [[nodiscard]] const HttpResponseInfo &result() const noexcept
         {
             return m_result;

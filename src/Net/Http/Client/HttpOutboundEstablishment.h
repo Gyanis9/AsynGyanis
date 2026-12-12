@@ -35,7 +35,13 @@ namespace AsynGyanis::Net
     class ASYN_NET_API HttpEstablishmentTable
     {
     public:
-        /// 挂在某个端点上的一次等待：节点由等待者的协程帧持有，摘链只动节点自己
+        /**
+         * @brief 挂在某个端点上的一次等待
+         *
+         * @details 节点由等待者的协程帧持有而不是在表里分配：等待者帧被销毁时节点随之消失，因此这里不需要
+         *          「谁负责删除」的约定，也省掉一次堆分配。代价是节点只能属于一条等待者，且摘链时必须
+         *          确认自己还在链上（previous 与 next 同时为空即未挂）——不能仅凭帧对象存在就假定在链上。
+         */
         struct Waiter
         {
             std::coroutine_handle<> handle;            ///< 要唤醒的协程
@@ -86,7 +92,13 @@ namespace AsynGyanis::Net
         void settle(const std::string &endpointKey);
 
     private:
-        /// 一个端点的在途记录：哨兵自指的环形链表，「有人在建连」由这张表里有没有这一键表示
+        /**
+         * @brief 一个端点的在途记录：哨兵自指的环形链表
+         *
+         * @details 「有人在建连」这个事实不另开标志位，直接由表里有没有这一键表示：键在即有人在建，
+         *          键不在即没人——两处状态合一处，就不会出现「标志说在、链上却没人」这种半截状态。
+         *          用哨兵自环而不是空指针，是为了让首尾插入都不必特判空链表，代价是多一个永不读的节点。
+         */
         struct Endpoint
         {
             /// 哨兵节点只当链表的头尾用，它的 handle 与 loop 永远不被读
@@ -136,7 +148,10 @@ namespace AsynGyanis::Net
         /// 析构：协程帧被销毁而没等到唤醒时，把自己从链表上摘掉
         ~HttpEstablishmentAwait() noexcept;
 
-        /// 已经不用等（端点在挂上之前就结算完了）时为真
+        /**
+         * @brief 已经不用等（端点在挂上之前就结算完了）时为真
+         * @return true 不必挂起，直接去取结果；false 需要挂进链表等 settle() 唤醒
+         */
         [[nodiscard]] bool await_ready() const noexcept;
 
         /**

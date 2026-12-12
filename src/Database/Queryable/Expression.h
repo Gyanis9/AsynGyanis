@@ -37,25 +37,53 @@ namespace AsynGyanis::Database::Queryable
             return nullptr;
         }
 
-        // bool → bool
+        /**
+         * @brief bool 装箱进参数值
+         *
+         * @details bool 在 variant 里占独立一格，不能让它先被整数分支吃掉：一旦装箱成整数 1，求值侧
+         *          就再也分不出 Boolean 与 Integer——两者在比较、排序与 NULL 传播上并不等价。
+         * @param value 待装箱的布尔值
+         * @return ParameterValue 持有 bool 备选
+         */
         inline ParameterValue toParameterValue(bool value) noexcept
         {
             return value;
         }
 
-        // int64_t 直接存储
+        /**
+         * @brief 有符号 64 位整数装箱进参数值
+         *
+         * @details 原样存一格 int64_t，不做收窄也不做符号转换：比较按位宽与符号域进行，提前归一化会让
+         *          -1 与 18446744073709551615 这类边界值在比较时分不清。
+         * @param value 待装箱的整数
+         * @return ParameterValue 持有 int64_t 备选
+         */
         inline ParameterValue toParameterValue(int64_t value) noexcept
         {
             return value;
         }
 
-        // uint64_t 直接存储
+        /**
+         * @brief 无符号 64 位整数装箱进参数值
+         *
+         * @details 与 int64_t 那条分属两个备选，不合并：uint64_t 的上半段装不进 int64_t，合并就得截断
+         *          或转 double，两种都会改变比较结果。
+         * @param value 待装箱的整数
+         * @return ParameterValue 持有 uint64_t 备选
+         */
         inline ParameterValue toParameterValue(uint64_t value) noexcept
         {
             return value;
         }
 
-        // double 直接存储
+        /**
+         * @brief 浮点数装箱进参数值
+         *
+         * @details 保持 IEEE-754 原值，不转定点也不转字符串：转字符串会丢掉 -0.0 与 NaN 的载荷，
+         *          求值侧对这些值的比较语义由数据库层而非本层决定。
+         * @param value 待装箱的浮点数
+         * @return ParameterValue 持有 double 备选
+         */
         inline ParameterValue toParameterValue(double value) noexcept
         {
             return value;
@@ -68,7 +96,14 @@ namespace AsynGyanis::Database::Queryable
             return value;
         }
 
-        // const char* → std::string
+        /**
+         * @brief C 字符串装箱进参数值：先拷成 std::string 再存
+         *
+         * @details 必须复制——variant 里没有指针备选，而调用方传进来的字面量或临时缓冲区活不过本次语句。
+         *          这条重载不带 noexcept：复制要分配内存，失败时抛 std::bad_alloc。
+         * @param value 以 NUL 结尾的 C 字符串；空指针属调用方错误，本层不解引用也不校验
+         * @return ParameterValue 持有 std::string 备选
+         */
         inline ParameterValue toParameterValue(const char *value)
         {
             return std::string(value);
@@ -80,7 +115,14 @@ namespace AsynGyanis::Database::Queryable
             return std::string(value);
         }
 
-        // BinaryBytes → 二进制备选（规范拼法，直接返回即隐式移动）
+        /**
+         * @brief 二进制字节串装箱进参数值：二进制参数的规范入口
+         *
+         * @details 按值收下再直接返回，返回时的隐式移动省掉一次拷贝，故接受右值时没有额外代价。
+         *          与 vector<std::byte> 那条是等价拼法，最终落到同一格备选，不会产生两种语义。
+         * @param value 待装箱的字节串，所有权随按值入参移交
+         * @return ParameterValue 持有二进制备选
+         */
         inline ParameterValue toParameterValue(BinaryBytes value) noexcept
         {
             return value;

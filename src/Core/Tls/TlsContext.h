@@ -25,6 +25,11 @@ namespace AsynGyanis::Core
 {
     /**
      * @brief SSL_CTX 的 RAII 包装器，管理 TLS 服务端上下文和每个连接的 SSL 对象创建
+     * @details 存在的理由是「加固配置只写一处」：套件、曲线、安全等级、ALPN 偏好都在这一个构造里定下，
+     *          服务端、QUIC 与出站客户端都从这里取上下文，改一处就三边一致。代价是所有连接共享同一份
+     *          配置——想给某条连接换套件就得整台重建上下文，而那会连带丢掉会话票据。
+     *          两级持有关系要分清：本对象持有「默认上下文」，SNI 站点各自另有一份，两者生命周期独立，
+     *          后者挂在 ex_data 里随 SSL_CTX 走，因此本对象析构不会抽掉握手中正在用的站点上下文。
      * @note 构造即完成安全加固：最低 TLS 1.2、关闭压缩、安全等级 2、显式排除弱套件，
      *       ALPN 只从客户端提供过的名字里挑（偏好 h2）
      * @note 非 Windows 平台在构造时忽略 SIGPIPE：OpenSSL 的内部写入不走 MSG_NOSIGNAL，
@@ -289,8 +294,9 @@ namespace AsynGyanis::Core
          */
         [[nodiscard]] static bool installCertificate(SSL_CTX *context, const std::string &certificateFile, const std::string &keyFile);
 
-        /// SNI 站点登记表：归一化主机名 → 该主名的上下文
         /**
+         * @brief SNI 站点登记表：归一化主机名 → 该主名的上下文
+         *
          * @details 存放在 SSL_CTX 的 ex_data 里而不是本类成员：选证书的回调在握手线程上运行，
          *          解引用一个可能已析构的 TlsContext 会悬垂（与 OCSP 装订数据同一条理由）。
          *          上下文按 shared_ptr 持有，登记过的站点在还有连接引用它之前不会被释放。
@@ -302,8 +308,9 @@ namespace AsynGyanis::Core
             std::unordered_map<std::string, std::shared_ptr<SSL_CTX>> contexts; ///< 主机名 → 该主名的上下文
         };
 
-        /// 对端指纹名单的共享登记：校验回调与 setter 之间的唯一交汇点
         /**
+         * @brief 对端指纹名单的共享登记：校验回调与 setter 之间的唯一交汇点
+         *
          * @details 与 VirtualHostRegistry 同形同理由：回调在握手线程上读名单，而 setter 在配置
          *          线程上整体替换——状态不能放在宿主 TlsContext 里（回调运行时宿主可能已析构，
          *          裸读成员又是一场无同步数据竞争）。读写各持共享/独占锁；名单是「链验之上再点名」，
@@ -316,7 +323,13 @@ namespace AsynGyanis::Core
             std::vector<std::string>  fingerprints; ///< 允许的叶子证书 SHA-256（64 位小写十六进制）
         };
 
-        /// 一份站点证书的路径对：reloadCertificate() 按它重读并重建上下文（与默认证书同为「路径即身份」）
+        /**
+         * @brief 一份站点证书的路径对：reloadCertificate() 按它重读并重建上下文
+         *
+         * @details 存路径而不存已加载的上下文，与默认证书一样是「路径即身份」：运维替换文件后重载即可生效，
+         *          本类不必知道文件何时变了。代价是重载那一刻文件必须已经落好并自洽（证书与私钥配对），
+         *          否则这一个站点会被跳过而其余站点照常换代——部分成功是刻意的，不至于一台坏证书拖垮整台。
+         */
         struct HostCertificateFiles
         {
             std::string hostName;        ///< 归一化后的主机名，即比对键

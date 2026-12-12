@@ -74,6 +74,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次头部判定的完整说明
+     *
+     * @details 类别定死到「哪条规则被违反」，而不只是一个 bool：h3 侧对几乎所有头部错误都只能回
+     *          H3_MESSAGE_ERROR，同一类别并不改变线上行为，但对端与抓包的人只能靠日志定位，所以类别
+     *          与 RFC 章节必须留在错误里。代价是每加一条规则就得扩一次枚举，且默认值选的是「未定义伪
+     *          头字段」——宁可默认扣在更严重的一类上，也不给「漏填类别却看着像通过」留空档。
      */
     struct ASYN_NET_API Http3HeaderError
     {
@@ -150,7 +155,11 @@ namespace AsynGyanis::Net
         /// 响应状态码：只有响应判定器收到 :status 后才有值
         [[nodiscard]] std::optional<int> statusCode() const noexcept;
 
-        /// 本次消息是否显式带了 host 字段（服务端据此决定要不要用 :authority 补）
+        /**
+         * @brief 本次消息是否显式带了 host 字段
+         * @return true 头部块里出现了 host；false 没出现（服务端据此决定要不要用 :authority 补）
+         * @note 只看「有没有」，不看值是否与 :authority 一致：一致性由调用方在补齐那一步判
+         */
         [[nodiscard]] bool hasHostHeader() const noexcept;
 
         /// 本次消息声明的正文长度；未声明时无值
