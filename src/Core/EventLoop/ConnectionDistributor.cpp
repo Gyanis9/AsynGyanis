@@ -26,7 +26,7 @@ namespace AsynGyanis::Core
              * @details 构造即接管所有权：此后本对象析构会关闭它，除非 take() 先把所有权交出去。类不可拷贝，
              *          因此不会出现两个对象关同一个描述符。
              * @param fileDescriptor 待交接的描述符；kInvalid 也允许，用于「本次没有描述符要交」的路径
-            */
+             */
             explicit HandoffDescriptor(const int fileDescriptor) noexcept : m_fileDescriptor(fileDescriptor)
             {
             }
@@ -35,7 +35,7 @@ namespace AsynGyanis::Core
              * @brief 没人接手时归还描述符
              * @details 回调被丢弃（目标循环先退出，队列内容整个扔掉）时不会走到 take()，关闭就落在这里；
              *          已被 take() 取走的对象成员已复位成 kInvalid，析构因此不再做任何事，也不会重复关闭。
-            */
+             */
             ~HandoffDescriptor()
             {
                 if (Platform::FileDescriptor::isValid(m_fileDescriptor))

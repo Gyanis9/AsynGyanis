@@ -546,7 +546,7 @@ namespace AsynGyanis::Net
          *          「现在还能不能承接下来的新头块」，也用来在事件循环空闲时决定要不要等对端
          * @return true 至少有一条流压着未解开的头块
          */
-        [[nodiscard]] bool        hasBlockedStreams() const noexcept;
+        [[nodiscard]] bool hasBlockedStreams() const noexcept;
         /**
          * @brief 这条流上是否还压着没解开的头块
          * @details 一条流上可以压着不止一段（头段与随后的尾段各一段），续解方按此判定「还要不要继续续解」

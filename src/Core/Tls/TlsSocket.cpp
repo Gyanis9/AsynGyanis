@@ -110,7 +110,7 @@ namespace AsynGyanis::Core
          *          在并发下会出现「复用数大于总数」的瞬时读数，监控侧算出的比率会大于 1。两条计数都
          *          用 relaxed 序即可，指标只需最终一致，不必与握手过程同步。
          * @param ssl 刚完成握手的会话；只读，所有权仍在 TlsSocket（本函数不碰引用计数）
-        */
+         */
         void noteHandshakeCompleted(const SSL *const ssl) noexcept
         {
             ensureHandshakeMetricsRegistered();
@@ -371,7 +371,7 @@ namespace AsynGyanis::Core
          *          规矩约束。因此落旗放进析构，异常展开与协程帧被销毁时都能落到，不必在几条出口前各写一遍。
          * @note 持裸指针而非引用：卫兵只活在 asyncSend 的协程帧里，指向所属 TlsSocket 的
          *       m_isWritePending；TlsSocket 不可移动，指针在卫兵存活期内不会失效。
-        */
+         */
         struct WritePendingGuard
         {
             explicit WritePendingGuard(bool *const flag) noexcept : m_flag(flag)

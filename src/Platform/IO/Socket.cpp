@@ -18,7 +18,7 @@ namespace AsynGyanis::Platform
          *          置成 kNotASocket，调用方读到的失败原因才与真实原因一致。
          * @param descriptor 待检查的描述符
          * @return bool true 表示已判定无效并写好了错误码（调用方应就此返回），false 表示可以继续
-        */
+         */
         bool rejectInvalidDescriptor(const int descriptor) noexcept
         {
             if (descriptor >= 0)

@@ -402,10 +402,10 @@ namespace
     }
 } // namespace
 
-    /**
-     * @brief Net UDP 服务端示例入口：跑完自检协程并汇总结果
-     * @return 全部自检通过返回 0，否则返回非零退出码
-     */
+/**
+ * @brief Net UDP 服务端示例入口：跑完自检协程并汇总结果
+ * @return 全部自检通过返回 0，否则返回非零退出码
+ */
 int main()
 {
     Samples::setupConsoleLogging();

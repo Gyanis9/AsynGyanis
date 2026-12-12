@@ -43,7 +43,8 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 观察自身销毁的 Sink：退休表是否真的释放了对象，靠它计数
-         * @details 构造与析构各动一次静态计数，所以用例结束时把 s_aliveCount 读成 0，就证明退休表确实把对象释放了，而不是被别处多持有一份。write() 与 flush() 都是空实现：本类只关心生死，不关心内容。
+         * @details 构造与析构各动一次静态计数，所以用例结束时把 s_aliveCount 读成 0，就证明退休表确实把对象释放了，而不是被别处多持有一份。write() 与 flush()
+         * 都是空实现：本类只关心生死，不关心内容。
          */
         class CountingSink final : public LogSink
         {

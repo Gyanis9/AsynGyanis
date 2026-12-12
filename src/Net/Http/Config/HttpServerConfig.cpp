@@ -86,7 +86,7 @@ namespace AsynGyanis::Net
          * @details 用成员指针而不是「键名 + 手动 switch」，是为了让逐项读取只写一遍循环：新增一个限额
          *          只需往 kParserLimitBindings 里加一行，键集与字段集的长度由 kParserLimitsKeys.size()
          *          在编译期对齐，漏配会直接把数组长度断言打破。
-        */
+         */
         struct ParserLimitBinding
         {
             std::string_view name;                 ///< 配置键名

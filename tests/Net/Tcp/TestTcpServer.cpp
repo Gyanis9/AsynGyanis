@@ -68,11 +68,11 @@ namespace AsynGyanis::Net
             ThrowsProtocolErrorFromStart ///< start() 抛 Base::Exception：协议侧自己已经记过日志的那一类
         };
 
-            /**
-             * @brief 服务器夹具的构造参数：每一档对应一条被验的行为分支
-             * @details 钩子的建连行为、连接类型、并发上限、按 IP 限额、忙标记、双栈监听、PROXY 头要求各占一档，
-             *          用例按需要挑一档（或叠几档）摆出场景，夹具据此决定监听地址与建连钩子。
-             */
+        /**
+         * @brief 服务器夹具的构造参数：每一档对应一条被验的行为分支
+         * @details 钩子的建连行为、连接类型、并发上限、按 IP 限额、忙标记、双栈监听、PROXY 头要求各占一档，
+         *          用例按需要挑一档（或叠几档）摆出场景，夹具据此决定监听地址与建连钩子。
+         */
         struct ServerTestOptions
         {
             CreateConnectionMode                    mode{CreateConnectionMode::Normal};      ///< 钩子行为

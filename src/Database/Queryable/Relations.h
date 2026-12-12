@@ -93,8 +93,8 @@ namespace AsynGyanis::Database::Queryable
         struct RelationTarget<std::vector<RelatedRowType>>
         {
             using RowType                      = RelatedRowType; ///< 被装载的行类型
-            static constexpr bool isCollection = true;            ///< 集合：一个本行对应多行关联行
-            static constexpr bool isOptional   = false;           ///< 集合本身不必区分「空」与「未装载」
+            static constexpr bool isCollection = true;           ///< 集合：一个本行对应多行关联行
+            static constexpr bool isOptional   = false;          ///< 集合本身不必区分「空」与「未装载」
         };
 
         /**
@@ -108,8 +108,8 @@ namespace AsynGyanis::Database::Queryable
         struct RelationTarget<std::optional<RelatedRowType>>
         {
             using RowType                      = RelatedRowType; ///< 被装载的行类型
-            static constexpr bool isCollection = false;           ///< 单个关联目标
-            static constexpr bool isOptional   = true;            ///< 缺失时落空，而非留给默认值
+            static constexpr bool isCollection = false;          ///< 单个关联目标
+            static constexpr bool isOptional   = true;           ///< 缺失时落空，而非留给默认值
         };
 
         /**

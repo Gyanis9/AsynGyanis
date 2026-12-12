@@ -404,10 +404,10 @@ namespace
     }
 } // namespace
 
-    /**
-     * @brief Base 日志子系统示例入口：逐个演示项跑完并汇总自检结果
-     * @return 全部自检通过返回 0，否则返回非零退出码
-     */
+/**
+ * @brief Base 日志子系统示例入口：逐个演示项跑完并汇总自检结果
+ * @return 全部自检通过返回 0，否则返回非零退出码
+ */
 int main()
 {
     Samples::setupConsoleLogging();

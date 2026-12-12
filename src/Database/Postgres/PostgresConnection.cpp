@@ -394,7 +394,7 @@ namespace AsynGyanis::Database
          * @details keywords 与 values 必须等长且逐项对应，末尾各带一个空指针当终止符——libpq 靠它
          *          判断参数列表到此为止，漏掉就会越界读后面的栈内容。数组元素只是参数序列里 std::string
          *          的视图，源序列必须活到 PQconnectdbParams 返回为止。
-        */
+         */
         struct ConnectionParameterPointers
         {
             std::vector<const char *> keywords; ///< 关键字指针数组，末尾一个空指针

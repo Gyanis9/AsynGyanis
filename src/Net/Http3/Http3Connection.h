@@ -148,8 +148,8 @@ namespace AsynGyanis::Net
             /// 它只挡「单帧过大」，不挡「一帧接一帧把流撑爆」——那由持有额度与正文长度声明各自约束；
             /// 放弃一条流时可能残留的缓冲也是这个量级，墓碑上限因此与它一起决定最坏驻留内存
             std::size_t maximumFrameByteCount{8U * 1024U * 1024U};
-            bool        isExtendedConnectEnabled{true};                ///< 是否支持 RFC 9220 的扩展 CONNECT
-            std::size_t maximumRetainedAbandonedStreamCount{4096};     ///< 本地已放弃入站流的墓碑上限；超过按 H3_EXCESSIVE_LOAD 收口连接，0 表示第一条墓碑就收口（不是不限）
+            bool        isExtendedConnectEnabled{true};            ///< 是否支持 RFC 9220 的扩展 CONNECT
+            std::size_t maximumRetainedAbandonedStreamCount{4096}; ///< 本地已放弃入站流的墓碑上限；超过按 H3_EXCESSIVE_LOAD 收口连接，0 表示第一条墓碑就收口（不是不限）
         };
 
         /**

@@ -168,11 +168,11 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] QuicCongestionPhase phase() const noexcept;
         /// 当前拥塞窗口的字节数（§7.2 的变量，按整条连接算）
-        [[nodiscard]] std::size_t         congestionWindowByteLength() const noexcept;
+        [[nodiscard]] std::size_t congestionWindowByteLength() const noexcept;
         /// 当前慢启动阈值的字节数：初始为「无穷大」，一次降窗后落在降窗前窗口的一半或 0.7 倍
-        [[nodiscard]] std::size_t         slowStartThresholdByteLength() const noexcept;
+        [[nodiscard]] std::size_t slowStartThresholdByteLength() const noexcept;
         /// 当前在途的字节数：已发出、尚未被确认或判丢的、触发确认的包合计
-        [[nodiscard]] std::size_t         bytesInFlight() const noexcept;
+        [[nodiscard]] std::size_t bytesInFlight() const noexcept;
 
     protected:
         /**

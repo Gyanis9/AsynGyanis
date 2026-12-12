@@ -94,16 +94,16 @@ namespace
     TargetCallReporter g_targetCallReporter;
 } // namespace
 
-    /**
-     * @brief libFuzzer 的单输入入口：按输入首字节选一档解码器，喂进去并校验不变量
-     * @details 首字节用来选目标而不是「整输入就是正文」：语料最小化时每档都会各自留一份代表输入，
-     *          选目标的那一字节不会参与解析。超过 4096 字节的输入直接放过——模糊器要在这条路径上跑百万次，
-     *          单次输入越长越难覆盖到深分支。判出违例时主动 abort 而不是 return：模糊器只对崩溃做最小化与存证，
-     *          「返回了但没通过」在它那里是看不见的，abort 出来的 crash 用例回填进 gtest 种子即可常驻。
-     * @param data 本次喂入的字节；为空时按「无事可做」放过
-     * @param size data 的字节数；为 0 或超过 4096 时放过
-     * @return int 恒为 0：返回值只表示「没崩」，违例一律走 abort 这条通道
-     */
+/**
+ * @brief libFuzzer 的单输入入口：按输入首字节选一档解码器，喂进去并校验不变量
+ * @details 首字节用来选目标而不是「整输入就是正文」：语料最小化时每档都会各自留一份代表输入，
+ *          选目标的那一字节不会参与解析。超过 4096 字节的输入直接放过——模糊器要在这条路径上跑百万次，
+ *          单次输入越长越难覆盖到深分支。判出违例时主动 abort 而不是 return：模糊器只对崩溃做最小化与存证，
+ *          「返回了但没通过」在它那里是看不见的，abort 出来的 crash 用例回填进 gtest 种子即可常驻。
+ * @param data 本次喂入的字节；为空时按「无事可做」放过
+ * @param size data 的字节数；为 0 或超过 4096 时放过
+ * @return int 恒为 0：返回值只表示「没崩」，违例一律走 abort 这条通道
+ */
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (data == nullptr || size == 0U || size > 4096U)

@@ -382,15 +382,15 @@ namespace
     }
 } // namespace
 
-    /**
-     * @brief 按命令行摆出探针服务端并跑起来
-     * @param argc 进程参数个数
-     * @param argv 进程参数，交给 parseArguments 解析
-     * @return int 0 表示正常收尾；1 表示套接字库初始化失败；参数问题由 failWith 以 2 退出
-     * @details 先解析参数再初始化套接字：参数不对时不该留下任何运行时副作用。装配顺序要紧——
-     *          限流器只在 perIpLimit > 0 时才建（0 即不限），地址验证令牌寿命负数表示「命令行没给、用库默认」，
-     *          0 才是显式关闭；两条判据不能合成一个 > 0 的判断
-     */
+/**
+ * @brief 按命令行摆出探针服务端并跑起来
+ * @param argc 进程参数个数
+ * @param argv 进程参数，交给 parseArguments 解析
+ * @return int 0 表示正常收尾；1 表示套接字库初始化失败；参数问题由 failWith 以 2 退出
+ * @details 先解析参数再初始化套接字：参数不对时不该留下任何运行时副作用。装配顺序要紧——
+ *          限流器只在 perIpLimit > 0 时才建（0 即不限），地址验证令牌寿命负数表示「命令行没给、用库默认」，
+ *          0 才是显式关闭；两条判据不能合成一个 > 0 的判断
+ */
 int main(const int argc, char **argv)
 {
     const Options options = parseArguments(argc, argv);

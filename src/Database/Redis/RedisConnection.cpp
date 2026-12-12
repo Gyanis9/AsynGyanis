@@ -358,7 +358,7 @@ namespace AsynGyanis::Database
          * @param context 要写入的 hiredis 上下文；调用点都来自库内部，非空
          * @param errorCode 写进 err 字段的 REDIS_ERR_* 取值，上层据此把这次失败归为超时、EOF 还是 IO
          * @param text 面向人的错误文本；只拷贝、不接管所有权
-        */
+         */
         void setContextError(redisContext *const context, const int errorCode, const char *const text) noexcept
         {
             context->err = errorCode;
@@ -380,7 +380,7 @@ namespace AsynGyanis::Database
          * @param context 要写入错误槽的上下文
          * @param sslError SSL_get_error 的返回值
          * @param action 动作名（「TLS 读」「TLS 写」），拼在文案前缀上
-        */
+         */
         void setContextErrorFromSsl(redisContext *const context, const int sslError, const char *const action) noexcept
         {
             char message[256]{};
@@ -428,7 +428,7 @@ namespace AsynGyanis::Database
          * @param buffer 接收缓冲
          * @param bufferCapacity 本次最多可收的字节数；按 int 交给 SSL_read
          * @return ssize_t 大于 0 为实收字节数；0 为可重试；-1 为不可恢复（错误已写进上下文）
-        */
+         */
         ssize_t redisTlsRead(redisContext *context, char *buffer, const size_t bufferCapacity) noexcept
         {
             auto *const session       = static_cast<RedisTlsSession *>(context->privctx);
@@ -459,7 +459,7 @@ namespace AsynGyanis::Database
          *          数据），直接返回 0 不碰 SSL。
          * @param context hiredis 上下文，待发数据挂在 obuf 上
          * @return ssize_t 大于 0 为本次写出的字节数（可能小于待发量）；0 为可重试；-1 为不可恢复
-        */
+         */
         ssize_t redisTlsWrite(redisContext *context) noexcept
         {
             auto *const  session      = static_cast<RedisTlsSession *>(context->privctx);
@@ -488,7 +488,7 @@ namespace AsynGyanis::Database
          *          资源、不释放 session 本身。SSL_shutdown 是 best-effort：对端多半已经走了，发不出
          *          close_notify 也不影响本端收尾；两步都各自判空并把字段复位，重复调用不会二次关闭。
          * @param context hiredis 上下文；privctx 为空时直接返回
-        */
+         */
         void redisTlsClose(redisContext *context) noexcept
         {
             auto *const session = static_cast<RedisTlsSession *>(context->privctx);
@@ -516,7 +516,7 @@ namespace AsynGyanis::Database
          *          关闭（那时编号可能已被别的连接复用）。顺序由 hiredis 的 redisFree 保证：先 close、
          *          后 free_privctx。
          * @param privctx 指向 RedisTlsSession 的指针；为空时 delete 本身安全
-        */
+         */
         void redisTlsFreeSession(void *const privctx) noexcept
         {
             delete static_cast<RedisTlsSession *>(privctx);
