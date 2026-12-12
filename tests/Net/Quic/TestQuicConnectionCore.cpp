@@ -3876,7 +3876,10 @@ namespace AsynGyanis::Net
 
         // 反向对照：一个本端从没签发过的标识仍必须丢弃，别把上面那条断言变成「什么都收」
         std::vector<std::uint8_t> unknownId = kServerConnectionId;
-        unknownId.back() ^= 0x01U;
+        ASSERT_FALSE(unknownId.empty());
+        // 用下标而不是 back()：GCC 15 在 -O3 把 back() 内联成 data_[size-1] 后按空容器推下标 -1，
+        // 报 -Werror=array-bounds；标识非空由上面这条断言钉住，翻转的仍是最后一字节
+        unknownId[unknownId.size() - 1] ^= 0x01U;
         client.overrideDestinationConnectionId(unknownId);
         feed(core, client.buildDatagramWith(QuicEncryptionLevel::Application, frames), Timestamp{140000});
         EXPECT_TRUE(drain(core).empty()) << "一条谁都没签发的标识也把报文收了：路由结论与签发记录对不上";

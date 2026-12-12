@@ -1427,9 +1427,12 @@ namespace AsynGyanis::Net
         ASSERT_TRUE(verifyQuicRetryPacketIntegrity(*selfCheck, retryPacket)) << "桩造的 Retry 自己都验不过";
         ASSERT_GT(stub.send(clientAddress, retryPacket.data(), retryPacket.size()), 0);
 
-        Platform::SocketAddress                  retriedFrom{};
-        std::optional<std::vector<std::uint8_t>> retriedDatagram{};
-        QuicPacketHeader                         retriedHeader{};
+        Platform::SocketAddress retriedFrom{};
+        QuicPacketHeader        retriedHeader{};
+        // 缓冲与标志位分开存，不用 optional<vector>：GCC 15 在 -O3 下读不出 optional 的 engaged
+        // 守卫，会对内联后的 vector 成员报 -Werror=maybe-uninitialized（判据与取值都不变）
+        std::vector<std::uint8_t> retriedDatagram;
+        bool                      hasRetriedDatagram = false;
         // Retry 之前客户端可能已经发了不止一条 Initial（ClientHello 会被预算切开），记下其中最大的包号，
         // 用来判「重发没有重置包号」（RFC 9000 §17.2.5.3）
         std::uint64_t largestPreRetryPacketNumber = clientInitialPacketNumber(*firstDatagram, firstHeader.destinationConnectionId).value_or(0);
@@ -1455,17 +1458,18 @@ namespace AsynGyanis::Net
                 }
                 continue;
             }
-            retriedDatagram = candidate;
+            retriedDatagram    = *candidate;
+            hasRetriedDatagram = true;
             // 报文头里的视图指向 candidate 的缓冲，拷贝之后要按拷贝重新解一遍，否则循环结束即悬空
-            ASSERT_TRUE(decodeLongHeader(*retriedDatagram, retriedHeader));
+            ASSERT_TRUE(decodeLongHeader(retriedDatagram, retriedHeader));
             break;
         }
-        ASSERT_TRUE(retriedDatagram.has_value()) << "客户端收到合法 Retry 后没有重发 Initial：旧实现把它当 Malformed 丢掉，只能等握手时限";
-        EXPECT_EQ(retriedDatagram->size(), 1200U) << "带令牌的客户端 Initial 仍要补到 1200 字节（RFC 9000 §14.1）：令牌长度没计入包长就会超出";
+        ASSERT_TRUE(hasRetriedDatagram) << "客户端收到合法 Retry 后没有重发 Initial：旧实现把它当 Malformed 丢掉，只能等握手时限";
+        EXPECT_EQ(retriedDatagram.size(), 1200U) << "带令牌的客户端 Initial 仍要补到 1200 字节（RFC 9000 §14.1）：令牌长度没计入包长就会超出";
         EXPECT_EQ(copyOf(retriedHeader.destinationConnectionId), retrySourceConnectionId) << "目的标识没换成 Retry 的源标识（RFC 9000 §17.2.5.2）";
         EXPECT_EQ(copyOf(retriedHeader.sourceConnectionId), copyOf(firstHeader.sourceConnectionId)) << "客户端不得改动自己的源标识（同节）";
         EXPECT_EQ(copyOf(retriedHeader.token), retryToken) << "重发的 Initial 没带 Retry 给的令牌";
-        const std::optional<std::uint64_t> retriedPacketNumber = clientInitialPacketNumber(*retriedDatagram, retrySourceConnectionId);
+        const std::optional<std::uint64_t> retriedPacketNumber = clientInitialPacketNumber(retriedDatagram, retrySourceConnectionId);
         ASSERT_TRUE(retriedPacketNumber.has_value()) << "按 Retry 的源标识推 Initial 密钥后解不开重发的那一包";
         EXPECT_GT(*retriedPacketNumber, largestPreRetryPacketNumber) << "重发把包号重置了（RFC 9000 §17.2.5.3）";
 
@@ -1506,9 +1510,11 @@ namespace AsynGyanis::Net
         ASSERT_TRUE(verifyQuicRetryPacketIntegrity(*selfCheck, retryPacket)) << "桩造的 Retry 自己都验不过";
         ASSERT_GT(stub.send(clientAddress, retryPacket.data(), retryPacket.size()), 0);
 
-        std::optional<std::vector<std::uint8_t>> retriedDatagram{};
-        QuicPacketHeader                         retriedHeader{};
-        const auto                               retryDeadline = std::chrono::steady_clock::now() + 500ms;
+        QuicPacketHeader retriedHeader{};
+        // 同上一个用例：具名缓冲 + 标志位，避开 GCC 15 对 optional<vector> 的误报
+        std::vector<std::uint8_t> retriedDatagram;
+        bool                      hasRetriedDatagram = false;
+        const auto                retryDeadline      = std::chrono::steady_clock::now() + 500ms;
         while (std::chrono::steady_clock::now() < retryDeadline)
         {
             const auto                                     remaining = std::chrono::duration_cast<std::chrono::milliseconds>(retryDeadline - std::chrono::steady_clock::now());
@@ -1522,18 +1528,19 @@ namespace AsynGyanis::Net
             {
                 continue;
             }
-            retriedDatagram = candidate;
+            retriedDatagram    = *candidate;
+            hasRetriedDatagram = true;
             // 报文头里的视图指向 candidate 的缓冲，拷贝之后要按拷贝重新解一遍，否则循环结束即悬空
-            ASSERT_TRUE(decodeLongHeader(*retriedDatagram, retriedHeader));
+            ASSERT_TRUE(decodeLongHeader(retriedDatagram, retriedHeader));
             break;
         }
-        ASSERT_TRUE(retriedDatagram.has_value()) << "客户端收到大令牌 Retry 后没有重发 Initial";
-        EXPECT_GE(retriedDatagram->size(), 1200U) << "带大令牌的客户端 Initial 仍要不小于 1200 字节（RFC 9000 §14.1）";
+        ASSERT_TRUE(hasRetriedDatagram) << "客户端收到大令牌 Retry 后没有重发 Initial";
+        EXPECT_GE(retriedDatagram.size(), 1200U) << "带大令牌的客户端 Initial 仍要不小于 1200 字节（RFC 9000 §14.1）";
         EXPECT_EQ(copyOf(retriedHeader.token), retryToken) << "重发的 Initial 没原样带上 Retry 给的令牌";
         ASSERT_GT(retriedHeader.packetNumberAndPayloadByteCount, 0U) << "Length 域没解出来";
-        EXPECT_EQ(retriedHeader.packetNumberAndPayloadByteCount, retriedDatagram->size() - retriedHeader.packetNumberOffset)
+        EXPECT_EQ(retriedHeader.packetNumberAndPayloadByteCount, retriedDatagram.size() - retriedHeader.packetNumberOffset)
                 << "Length 域与包号起点之后的字节数对不上：这条报文在线上读不出边界";
-        EXPECT_TRUE(clientInitialPacketNumber(*retriedDatagram, retrySourceConnectionId).has_value()) << "按 Retry 源标识推 Initial 密钥后解不开这一包";
+        EXPECT_TRUE(clientInitialPacketNumber(retriedDatagram, retrySourceConnectionId).has_value()) << "按 Retry 源标识推 Initial 密钥后解不开这一包";
 
         EXPECT_TRUE(attempt.awaitFinished(kWaitTimeout)) << "桩不是真服务端，这次尝试该在握手时限内收场";
         EXPECT_FALSE(attempt.isSuccessful()) << "桩什么都没答，握手不该成功";

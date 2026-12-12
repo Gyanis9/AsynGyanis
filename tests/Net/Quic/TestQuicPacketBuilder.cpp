@@ -403,7 +403,9 @@ namespace AsynGyanis::Net
         EXPECT_TRUE(verifyQuicRetryPacketIntegrity(*decoded, bytes));
 
         auto tampered = bytes;
-        tampered.back() ^= 0x01U;
+        ASSERT_FALSE(tampered.empty());
+        // 同 TestQuicConnectionCore：避开 GCC 15 把 back() 内联成 data_[size-1] 后的下标 -1 误报
+        tampered[tampered.size() - 1] ^= 0x01U;
         EXPECT_FALSE(verifyQuicRetryPacketIntegrity(*decoded, tampered)) << "翻转标签最后一字节仍然验过";
 
         QuicRetryPacketHeader wrongOriginalDestination           = *decoded;
