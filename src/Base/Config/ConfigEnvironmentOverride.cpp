@@ -121,7 +121,10 @@ namespace AsynGyanis::Base::Detail
                 {
                     return reject("数组项的值必须是合法 JSON 数组");
                 }
-                return parsed;
+                // 同 parseConfigValue：裸 return 是把 ConfigValue 拷贝初始化成 optional，转换构造与
+                // nlohmann 的 operator ValueType() 都在候选集里，libstdc++ 15 配系统 nlohmann 判二义；
+                // make_optional 直接构造，不经过那一步转换
+                return std::make_optional(parsed);
             }
             default:
                 return ConfigValue(std::string(text));

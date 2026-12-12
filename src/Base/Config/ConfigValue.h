@@ -50,7 +50,10 @@ namespace AsynGyanis::Base
         {
             return std::nullopt;
         }
-        return parsed;
+        // 裸 `return parsed;` 是从 ConfigValue 拷贝初始化 optional，转换构造与 nlohmann 的
+        // operator ValueType() 都在候选集里，libstdc++ 15 配系统 nlohmann 时被判二义；
+        // make_optional 直接构造，不经过那一步转换
+        return std::make_optional(parsed);
     }
 
     /**
