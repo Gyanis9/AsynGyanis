@@ -30,6 +30,7 @@ namespace AsynGyanis::Platform
         class StandardOutputOnPseudoTerminal
         {
         public:
+            /// 开一对伪终端并把从端 dup2 到 STDOUT_FILENO：构造成功即意味着标准输出是 tty
             StandardOutputOnPseudoTerminal()
             {
                 m_master = ::posix_openpt(O_RDWR | O_NOCTTY);
@@ -77,6 +78,7 @@ namespace AsynGyanis::Platform
                 m_savedStandardOutput = -1;
             }
 
+            /// 先还原标准输出再关两端描述符，避免后续用例看到被改写过的 fd
             ~StandardOutputOnPseudoTerminal()
             {
                 restore();

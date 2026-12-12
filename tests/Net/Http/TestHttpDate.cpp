@@ -39,7 +39,12 @@ namespace AsynGyanis::Net
             return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
         }
 
-        /// 一次「不跨秒」的采样结果：整秒与当时拿到的缓存文本
+        /**
+         * @brief 一次「不跨秒」的采样结果：整秒与当时拿到的缓存文本
+         * @details 缓存文本对应的是 currentHttpDateText() 内部那次 now()，测试拿不到那一刻，只能在调用
+         *          前后各读一次墙钟：两次相等才说明这一段没跨秒。整秒与文本必须成对带出来，否则断言
+         *          时无从确认手上这段文本到底属于哪一秒。
+         */
         struct StableDateSample
         {
             std::int64_t secondOfEpoch = 0; ///< 采样落在哪一秒

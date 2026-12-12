@@ -36,6 +36,10 @@ namespace AsynGyanis::Core
         class SuspendGate
         {
         public:
+            /**
+             * @brief 永不就绪：await 到门上即挂起，何时继续由用例调 open() 决定
+             * @return bool 恒为 false（表示需要挂起）
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return false;
@@ -46,6 +50,9 @@ namespace AsynGyanis::Core
                 m_handle = handle;
             }
 
+            /**
+             * @brief 恢复后无事可做：门上没有值要交回
+             */
             void await_resume() const noexcept
             {
             }
@@ -63,7 +70,11 @@ namespace AsynGyanis::Core
             std::coroutine_handle<> m_handle{}; ///< 挂在门上的协程
         };
 
-        /// 测试用的抛出物：只为了在临界区里制造一次异常展开
+        /**
+         * @brief 测试用的抛出物：只为了在临界区里制造一次异常展开
+         * @details 不携带任何信息——用例断言的是 trace 里「异常展开后放手」这一笔，异常内容不参与判断；
+         *          因此不必为它设计字段
+         */
         class CriticalSectionFailure : public std::runtime_error
         {
         public:
@@ -74,6 +85,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一组等待者共同的观察账
+         * @details trace 按发生先后追加「名字:动作」；用例只比这一个序列，不断言时刻，因此不需要时间戳，
+         *          也不需要锁——同一时刻只有一个协程在跑
          */
         struct Observation
         {
@@ -123,6 +136,10 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 把协程投进本地就绪队列
+         * @details 用 scheduler().schedule() 而不是 postRemote()：本机队列会让首次恢复发生在当前线程上，
+         *          用例才能在同一个栈里推进顺序
+         * @param loop 目标事件循环
+         * @param task 要投递的协程；句柄在调用时取走，帧由调用方保活到循环跑完
          */
         void submit(EventLoop &loop, Task<void> &task)
         {

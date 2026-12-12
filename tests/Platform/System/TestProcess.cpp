@@ -34,7 +34,12 @@ namespace AsynGyanis::Platform
         /// 有界重试统一使用的最长等待毫秒数，避免任何一步无限阻塞
         constexpr int kWaitTimeoutMilliseconds = 5000;
 
-        /// 子进程要用的「立即以指定码退出」命令：两端都用系统自带的 shell，不依赖被测项目
+        /**
+         * @brief 子进程要用的「立即以指定码退出」命令：两端都用系统自带的 shell，不依赖被测项目
+         * @details Windows 走 cmd.exe /c exit N、POSIX 走 /bin/sh -c "exit N"：这样退出码由 shell 直接给出，
+         *          用例断的是平台层回收退出码这一环，不会被测试产物自身的崩溃/信号干扰。
+         *          arguments 不含 argv[0]，由启动层补上。
+         */
         struct ExitCommand
         {
             std::string              executablePath; ///< 可执行文件
@@ -771,7 +776,11 @@ namespace AsynGyanis::Platform
 #endif
         }
 
-        /// 中间层报回来的三件事：孙进程号、保护是否真挂上、它在中间层还活着时是否确实在跑
+        /**
+         * @brief 中间层报回来的三件事：孙进程号、保护是否真挂上、它在中间层还活着时是否确实在跑
+         * @details 由中间层写文件、父侧读回，因为中间层会被硬杀，只靠退出码分不清「保护生效」与「压根没起来」；
+         *          isGuardActive 为假说明本进程已在禁止嵌套的作业里，wasRunning 排除没跑起来却报成功这种假绿。
+         */
         struct KillProbeReport
         {
             long processId{0};         ///< 孙进程号

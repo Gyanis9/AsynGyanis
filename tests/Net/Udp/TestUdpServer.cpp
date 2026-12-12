@@ -98,6 +98,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 后台循环线程上的一台 UdpServer，加上本线程一条真实 UDP 套接字当对端
+         * @details 服务端在后台线程的 EventLoop 上跑，用例线程只用 m_peer 发收，两边靠真实回环报文通信；
+         *          adoptedBoundSocket 分支用来钉「接手别人绑好的端口」那条路——服务端不再自己 bind，端口由传入的套接字给出
          */
         class UdpServerFixture
         {
@@ -274,6 +276,7 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 把 protected 的「读数失败后是否继续」暴露给用例（纯换算，不需要造出真错误）
+         * @details 用 using 声明抬可见性并转交构造函数：不复制实现，被测的仍是 UdpServer 自己那份判定
          */
         class UdpServerProbe : public UdpServer
         {

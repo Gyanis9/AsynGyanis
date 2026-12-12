@@ -103,6 +103,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 测试用的一帧：类型、标志、流号与净负载
+         * @details 只留解码判据用得到的四项：帧类型、标志、流号、净负载。测试从不构造 padding，
+         *          因此净负载与线上负载等长，按字节比对就等价于按线上长度比对。
          */
         struct TestFrame
         {
@@ -552,7 +554,11 @@ namespace AsynGyanis::Net
         public:
             using HttpsServer::HttpsServer;
 
-            /// 监听描述符
+            /**
+             * @brief 监听描述符
+             * @details 端口由内核分配，用例只能从这里反查；转发到接受器的描述符。
+             * @return int 监听套接字描述符
+             */
             [[nodiscard]] int listenDescriptor() const
             {
                 return m_acceptor.fileDescriptor();
@@ -639,6 +645,10 @@ namespace AsynGyanis::Net
                 m_loopThread.schedule(m_serverTask);
             }
 
+            /**
+             * @brief 收尾：先 join 循环线程让它停手退出，再关服务器
+             * @details 次序不能反：close() 会销毁挂在循环结构上的协程帧，循环还在跑时销毁等于跨线程改那些结构。
+             */
             ~RunningHttp2ServerFixture()
             {
                 // 顺序要紧：先让循环线程停手并退出，再收尾服务器（收尾会销毁挂起的协程帧）
@@ -650,7 +660,10 @@ namespace AsynGyanis::Net
 
             RunningHttp2ServerFixture &operator=(const RunningHttp2ServerFixture &) = delete;
 
-            /// 被测服务器本体：观测性用例据此读取统计快照
+            /**
+             * @brief 被测服务器本体：观测性用例据此读取统计快照
+             * @return TestHttp2Server & 服务器引用（不转移所有权）
+             */
             [[nodiscard]] TestHttp2Server &server() noexcept
             {
                 return m_server;
@@ -674,7 +687,12 @@ namespace AsynGyanis::Net
                 return queryBoundPort(m_server.listenDescriptor());
             }
 
-            /// start() 是否以异常收场（用于把这台用例的失败与「配置没生效」区分开）
+            /**
+             * @brief start() 是否以异常收场
+             * @details 单独问而不是并进 awaitRunning()：把「配置没生效」与「对端没起来」分成两条判据，
+             *          失败时才知道该查配置还是查服务端。
+             * @return bool 驱动协程捕获到异常时为 true
+             */
             [[nodiscard]] bool startThrew() const
             {
                 return m_startThrew.load(std::memory_order_acquire);
@@ -775,6 +793,10 @@ namespace AsynGyanis::Net
                 m_handshakeDone = performHandshake(kWaitTimeout);
             }
 
+            /**
+             * @brief 收尾：立刻关掉 TLS 与底层套接字（不尝试 close_notify）
+             * @details 对端可能早已收口，握手未必完成，任何优雅关闭的步骤都会在这里空等或失败。
+             */
             ~TlsHttp2LoopbackClient()
             {
                 closeNow();
@@ -784,13 +806,19 @@ namespace AsynGyanis::Net
 
             TlsHttp2LoopbackClient &operator=(const TlsHttp2LoopbackClient &) = delete;
 
-            /// TLS 握手是否已完成
+            /**
+             * @brief TLS 握手是否已完成
+             * @return bool 构造期间 performHandshake 的结果
+             */
             [[nodiscard]] bool isHandshakeComplete() const noexcept
             {
                 return m_handshakeDone;
             }
 
-            /// ALPN 列表是否被客户端侧接受（不提 ALPN 时恒为 false）
+            /**
+             * @brief ALPN 列表是否被客户端侧接受（不提 ALPN 时恒为 false）
+             * @return bool SSL_set_alpn_protos 是否返回 0
+             */
             [[nodiscard]] bool isAlpnListAccepted() const noexcept
             {
                 return m_alpnListAccepted;

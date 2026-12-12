@@ -31,7 +31,11 @@ namespace AsynGyanis::Net
 
         constexpr auto kPooledWaitTimeout = std::chrono::seconds{10};
 
-        /// 同一个 HttpClient 走完一串请求之后的结论
+        /**
+         * @brief 同一个 HttpClient 走完一串请求之后的结论
+         * @details 状态码与正文分开存：0 与空串是「这条根本没回来」的统一记号；
+         *          再配上结尾的空闲连接数，才能把「复用了一条」与「每次都新建」区分开。
+         */
         struct PooledRunOutcome
         {
             std::vector<int>         statusCodes;            ///< 每条请求的状态码；0 表示这条失败了
@@ -108,6 +112,11 @@ namespace AsynGyanis::Net
 
             RawBytePeer &operator=(const RawBytePeer &) = delete;
 
+            /**
+             * @brief 析构里先停工作线程再放手
+             * @details 线程只由 start 拉起、stop 幂等，析构直接复用 stop；
+             *          否则用例结束时仍会有人在 accept 上等，端口也收不回来。
+             */
             ~RawBytePeer()
             {
                 stop();
@@ -271,7 +280,11 @@ namespace AsynGyanis::Net
                         });
         }
 
-        /// 一条池化 HTTP/1.1 连接被对端收掉之后再发一条 POST 的结论
+        /**
+         * @brief 一条池化 HTTP/1.1 连接被对端收掉之后再发一条 POST 的结论
+         * @details idleBefore 是「暖场真的留下了存货」的证据：它为 0 时用例走的是新连接分支，
+         *          而那一支本来就不重试，结论不能算数。
+         */
         struct SlowPostRunOutcome
         {
             int         warmupStatusCode{0}; ///< 暖场那条 GET 的状态码；0 表示失败

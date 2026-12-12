@@ -215,6 +215,10 @@ namespace AsynGyanis::Net
                 m_localPort = localPortOf(m_descriptor);
             }
 
+            /**
+             * @brief 关闭本端描述符
+             * @details 构造连接失败时描述符已被置为无效值，close 对无效值是空操作，故这里无需分支
+             */
             ~LoopbackClient()
             {
                 Platform::FileDescriptor::close(m_descriptor);
@@ -223,6 +227,10 @@ namespace AsynGyanis::Net
             LoopbackClient(const LoopbackClient &)            = delete;
             LoopbackClient &operator=(const LoopbackClient &) = delete;
 
+            /**
+             * @brief 连接是否建立成功
+             * @return bool true 表示描述符有效（构造期 connect 成功）
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return Platform::FileDescriptor::isValid(m_descriptor);

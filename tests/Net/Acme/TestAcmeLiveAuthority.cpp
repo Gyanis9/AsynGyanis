@@ -76,6 +76,7 @@ namespace AsynGyanis::Net
     protected:
         /**
          * @brief 一次真机流程的产出
+         * @details 记录两轮是否都成功、两轮各自的账户 URL，以及第一条失败原因（含机构原文）：第二轮一定要带第一轮的 URL，两处 URL 都留着才看得出「是否复用同一账户」。
          */
         struct Outcome
         {

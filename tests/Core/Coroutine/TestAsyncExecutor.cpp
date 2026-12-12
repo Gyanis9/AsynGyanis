@@ -36,7 +36,11 @@ namespace AsynGyanis::Core
         using AsynGyanis::TestSupport::hasRegistrySample;
         using AsynGyanis::TestSupport::registryValue;
 
-        /// 一次提交的观测结果。就绪标记最后发布：finished 为真后另两个字段才可读
+        /**
+         * @brief 一次提交的观测结果。就绪标记最后发布：finished 为真后另两个字段才可读
+         * @details 三个字段全是原子量，因为写它的线程是执行器的工作/恢复线程、读它的是测试线程；finished 用 release 发布，
+         *          读侧先等它转真再取 value 与 resumeThread，避免把「尚未回填」误判成任务没跑。
+         */
         struct SubmitProbe
         {
             std::atomic<int>             value{0};        ///< co_await 拿到的任务返回值

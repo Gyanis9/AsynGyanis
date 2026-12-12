@@ -38,6 +38,10 @@ namespace AsynGyanis::Net
         constexpr const char *kLongRunningCountSql = "WITH RECURSIVE tick (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM tick WHERE n < 200000000)"
                                                      " SELECT count(*) FROM tick";
 
+        /**
+         * @brief 一次 GET 的落点：成功留正文，失败留原因，两者互斥
+         * @details 协程不能同时用返回值表达两种结果；写成两字段的槽，调用方先看 body 是否为空再决定是否读 reason
+         */
         struct GatewayOutcome
         {
             std::string body;

@@ -43,24 +43,37 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 观察自身销毁的 Sink：退休表是否真的释放了对象，靠它计数
+         * @details 构造与析构各动一次静态计数，所以用例结束时把 s_aliveCount 读成 0，就证明退休表确实把对象释放了，而不是被别处多持有一份。write() 与 flush() 都是空实现：本类只关心生死，不关心内容。
          */
         class CountingSink final : public LogSink
         {
         public:
+            /**
+             * @brief 存活计数加一
+             */
             CountingSink()
             {
                 s_aliveCount.fetch_add(1);
             }
 
+            /**
+             * @brief 存活计数减一：对象真被释放时才会走到这里
+             */
             ~CountingSink() override
             {
                 s_aliveCount.fetch_sub(1);
             }
 
+            /**
+             * @brief 空实现：本桩只观察生死，不落任何事件
+             */
             void write(const LogEvent &) override
             {
             }
 
+            /**
+             * @brief 空实现：没有缓冲区要刷
+             */
             void flush() override
             {
             }
@@ -73,20 +86,31 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 在 write() 内部等外部放行的 Sink：把「写入者已经进到 Sink 里」变成可观测事实
+         * @details write() 一进来就兑现 m_entered，然后停在 m_release 上等测试侧放行：这样「写入者已经进到 Sink 里」就从时序猜测变成了一个可等待的事实，用例再在此基础上构造重叠。
          */
         class BlockingSink final : public LogSink
         {
         public:
+            /**
+             * @brief 存活计数加一
+             */
             BlockingSink()
             {
                 s_aliveCount.fetch_add(1);
             }
 
+            /**
+             * @brief 存活计数减一
+             */
             ~BlockingSink() override
             {
                 s_aliveCount.fetch_sub(1);
             }
 
+            /**
+             * @brief 先进到 Sink 里报到，再停住等放行
+             * @details 先兑现 m_entered 让测试侧知道写入者已经进来，再停在 m_release 上等放行；这段被占住的窗口就是要测的重叠点。
+             */
             void write(const LogEvent &) override
             {
                 // 先进到 Sink 里报个到，再停在这里模拟一次慢落盘：这段窗口就是要测的重叠点
@@ -94,17 +118,25 @@ namespace AsynGyanis::Base
                 m_release.get_future().wait();
             }
 
+            /**
+             * @brief 空实现：没有缓冲区要刷
+             */
             void flush() override
             {
             }
 
-            /// 等到 write() 真的开始执行；返回 false 说明用例没构造出重叠，不该继续往下断言
+            /**
+             * @brief 等到 write() 真的开始执行；返回 false 说明用例没构造出重叠，不该继续往下断言
+             * @return true 表示写入者已进入 write()；false 说明五秒内没等到，用例不该继续往下断言
+             */
             [[nodiscard]] bool waitForEnter()
             {
                 return m_entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready;
             }
 
-            /// 放行写入者，write() 随即返回
+            /**
+             * @brief 放行写入者，write() 随即返回
+             */
             void release()
             {
                 m_release.set_value();

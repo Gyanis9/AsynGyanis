@@ -65,6 +65,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 把 root 日志器收到的消息原文收进共享表，用于断言「这条提示到底报了没有」
+         * @details 继承 Base::LogSink 只为了接住 write() 拿到的 LogEvent；不写文件、不加缓冲，
+         *          每条消息都在调用线程上直接落进 Shared 表，因此断言前不必等任何 flush 时序。
          */
         class RecordingSink final : public Base::LogSink
         {
@@ -128,6 +130,9 @@ namespace AsynGyanis::Net
             RootSinkScope(const RootSinkScope &)            = delete;
             RootSinkScope &operator=(const RootSinkScope &) = delete;
 
+            /**
+             * @brief 析构时把 root 日志器整份换掉，连带摘掉本用例挂的 Sink
+             */
             ~RootSinkScope()
             {
                 Base::LoggerRegistry::instance().clear();
@@ -145,6 +150,8 @@ namespace AsynGyanis::Net
     public:
         /**
          * @brief 一条流程的输入
+         * @details 同一实例被连跑多次以复用第 1 轮拿到的账户 URL；solvesChallenges 关掉即测「没自证就定稿」
+         *          该被客户端自己拦下，而不是发到桩上再失败。
          */
         struct FlowRequest
         {
@@ -156,6 +163,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 一条流程的产出
+         * @details 成功与失败共用同一个结构：isSuccess 为假时读 failureKind/Message/RetryAfter，为真时读证书链；
+         *          failureRetryAfter 只在限流一档由桩回填，用来区分「该退避多久」与「一次性致命错」。
          */
         struct FlowOutcome
         {

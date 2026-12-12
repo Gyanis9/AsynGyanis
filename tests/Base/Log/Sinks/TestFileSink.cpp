@@ -37,6 +37,8 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 前缀标记格式化器桩，用于验证 Sink 使用了当前格式化器
+         * @details 输出版式刻意压到最简（「前缀:消息」），因为断言方式是读回落盘文件再检索前缀：
+         *          前缀能出现，就说明 Sink 用的是注入进去的格式化器而非内置版式。
          */
         class MarkerFormatter final : public LogFormatter
         {

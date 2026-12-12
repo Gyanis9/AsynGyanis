@@ -83,6 +83,11 @@ namespace AsynGyanis::Net
         class LoopbackDescriptorPair
         {
         public:
+            /**
+             * @brief 造一对全双工描述符；失败时把两端都置成无效句柄
+             * @details 失败也把两端写成 kInvalid，析构里就能无条件下 close：把一个「可能未被赋值」
+             *          的句柄交给 close 正是这类夹具最容易踩的坑。
+             */
             LoopbackDescriptorPair()
             {
                 m_creationSucceeded = Platform::FileDescriptor::createPair(m_sessionSide, m_peerSide);
@@ -93,6 +98,9 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 关掉两端；已被 takeSessionSide() 交出去的那端早已是无效句柄，close 会忽略
+             */
             ~LoopbackDescriptorPair()
             {
                 Platform::FileDescriptor::close(m_sessionSide);
@@ -102,12 +110,19 @@ namespace AsynGyanis::Net
             LoopbackDescriptorPair(const LoopbackDescriptorPair &)            = delete;
             LoopbackDescriptorPair &operator=(const LoopbackDescriptorPair &) = delete;
 
+            /**
+             * @brief 描述符对是否创建成功
+             * @return bool true 表示两端都已就绪
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return m_creationSucceeded;
             }
 
-            /// 测试自己那一端：写请求字节、读响应字节
+            /**
+             * @brief 测试自己那一端：写请求字节、读响应字节
+             * @return int 描述符编号
+             */
             [[nodiscard]] int peerSide() const noexcept
             {
                 return m_peerSide;
@@ -333,25 +348,37 @@ namespace AsynGyanis::Net
             HttpSessionFixture(const HttpSessionFixture &)            = delete;
             HttpSessionFixture &operator=(const HttpSessionFixture &) = delete;
 
-            /// 描述符对是否创建成功（失败时用例立即失败，而不是拿无效描述符去跑）
+            /**
+             * @brief 描述符对是否创建成功（失败时用例立即失败，而不是拿无效描述符去跑）
+             * @return bool true 表示两端都已就绪
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return m_descriptors.isValid();
             }
 
-            /// 路由器：必须在 start() 之前注册完毕
+            /**
+             * @brief 路由器：必须在 start() 之前注册完毕
+             * @return Router & 夹具持有的路由器引用
+             */
             [[nodiscard]] Router &router() noexcept
             {
                 return m_router;
             }
 
-            /// 测试自己那一端描述符
+            /**
+             * @brief 测试自己那一端描述符
+             * @return int 描述符编号
+             */
             [[nodiscard]] int peerDescriptor() const noexcept
             {
                 return m_descriptors.peerSide();
             }
 
-            /// 被测会话本体，供需要直接取 Cancelable 的用例使用
+            /**
+             * @brief 被测会话本体，供需要直接取 Cancelable 的用例使用
+             * @return HttpSession & 夹具持有的会话
+             */
             [[nodiscard]] HttpSession &session() noexcept
             {
                 return m_session;
@@ -386,19 +413,28 @@ namespace AsynGyanis::Net
                 return waitForCondition([this] { return m_outcome.finished.load(std::memory_order_acquire); }, timeout);
             }
 
-            /// 会话协程当前是否已结束
+            /**
+             * @brief 会话协程当前是否已结束
+             * @return bool true 表示已完成或已失败退出
+             */
             [[nodiscard]] bool isFinished() const
             {
                 return m_outcome.finished.load(std::memory_order_acquire);
             }
 
-            /// 会话协程的退出方式
+            /**
+             * @brief 会话协程的退出方式
+             * @return FailureKind 正常收口或具体失败分类
+             */
             [[nodiscard]] FailureKind failure() const
             {
                 return m_outcome.failure;
             }
 
-            /// 关闭测试端并等待会话收口：保证用例退出时没有还挂在 epoll 上的协程
+            /**
+             * @brief 关闭测试端并等待会话收口：保证用例退出时没有还挂在 epoll 上的协程
+             * @return bool true 表示会话在时限内收口
+             */
             bool closePeerAndAwaitFinished()
             {
                 m_descriptors.closePeerSide();

@@ -119,6 +119,11 @@ namespace AsynGyanis::Net
                 static_cast<void>(waitForCondition([this] { return m_server->listeningPort() != 0U; }, kWaitTimeout));
             }
 
+            /**
+             * @brief 先停服务端、再停循环、最后等线程退出
+             * @details 顺序不能换：先 stop 循环的话，服务端那些还在循环上排队的收尾任务再也没有机会执行，
+             *          析构里剩下的连接与监听槽位就没人收；join 必须放在最后，否则线程还可能碰到已析构的成员
+             */
             ~RunningServerPeer()
             {
                 m_server->stop();
@@ -133,7 +138,11 @@ namespace AsynGyanis::Net
 
             RunningServerPeer &operator=(const RunningServerPeer &) = delete;
 
-            /// 本服务端（跨线程读它的两个计数只走原子镜像：connectionCount / handshakingConnectionCount）
+            /**
+             * @brief 本服务端
+             * @return const QuicServer& 服务端本体；跨线程读它的两个计数只走原子镜像
+             *         （connectionCount / handshakingConnectionCount）
+             */
             [[nodiscard]] const QuicServer &server() const noexcept
             {
                 return *m_server;
@@ -201,6 +210,11 @@ namespace AsynGyanis::Net
                 m_loopThread = std::thread([this] { m_loop.run(); });
             }
 
+            /**
+             * @brief 停循环并等线程退出
+             * @details 先 stop 再 join：m_task 里的协程帧挂在循环的调度队列上，循环先停，帧才不会被另一线程
+             *          继续推进；这里不显式销毁 m_task，交给成员析构按已停循环的顺序收尾
+             */
             ~ConnectAttempt()
             {
                 m_loop.stop();
@@ -241,6 +255,10 @@ namespace AsynGyanis::Net
                 m_isHeld.store(false, std::memory_order_release);
             }
 
+            /**
+             * @brief 这次尝试是否连通
+             * @return bool true 表示 connect() 成功；读完应在 awaitFinished() 返回之后
+             */
             [[nodiscard]] bool isSuccessful() const noexcept
             {
                 return m_isSuccessful.load(std::memory_order_acquire);

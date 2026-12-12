@@ -95,6 +95,10 @@ namespace AsynGyanis::Net
                 apply(value);
             }
 
+            /**
+             * @brief 还原构造时记下的变量，并把 Windows 上可能残留的大小写变体一并清掉
+             * @details 逐条写回构造时保存的原值（不给的变量在构造里已被 eraseCaseVariants 抹掉，这里不会凭空造出它）
+             */
             ~ScopedEnvironmentVariable()
             {
                 eraseCaseVariants();
@@ -518,6 +522,10 @@ namespace AsynGyanis::Net
                 output << combinedText;
             }
 
+            /**
+             * @brief 删掉临时合并文件
+             * @details 用 error_code 版 remove：临时目录里的残留不是用例要断言的事，删不掉也不该在析构里抛
+             */
             ~CombinedCertificateAuthorityFile()
             {
                 std::error_code failure;
@@ -554,6 +562,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 剧本拿着的那条已接受连接：读请求头区、回文、拼接转发
+         * @details 读侧用 select 轮询 m_isStopping，因此用例收摊时不会卡在 recv 上；每次读到的字节都追加进
+         *          m_headSink 台账（跨线程经 m_sinkMutex），用例据此断言「客户端到底发出去了什么」，而不只看回包
          */
         class ScriptedPeerConnection
         {
@@ -660,6 +670,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 只在 127.0.0.1 随机端口上说话的脚本化 TCP 对端：accept 一条跑一条剧本，剧本自己收口
+         * @details 端口由内核分配后写回 m_port（release），start() 在等它非零，用例因此不必猜端口；
+         *          剧本跑完就关掉这条连接，一次只服务一条——用例要的是可控的对话，不是并发容量
          */
         class ScriptedTcpPeer
         {
@@ -673,6 +685,10 @@ namespace AsynGyanis::Net
             ScriptedTcpPeer(const ScriptedTcpPeer &)            = delete;
             ScriptedTcpPeer &operator=(const ScriptedTcpPeer &) = delete;
 
+            /**
+             * @brief 停对端：置停止位再 join 工作线程
+             * @details join 必须早于成员析构，否则工作线程可能还在 accept/recv 时碰到已销毁的成员
+             */
             ~ScriptedTcpPeer()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -682,7 +698,10 @@ namespace AsynGyanis::Net
                 }
             }
 
-            /// 起工作线程并等它把端口报回来
+            /**
+             * @brief 起工作线程并等它把端口报回来
+             * @return bool 端口已在时限内拿到即为 true；false 说明对端没起来（多半是端口或线程创建失败）
+             */
             bool start()
             {
                 m_worker = std::thread([this] { run(); });
@@ -778,6 +797,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief ScriptedTlsPeer 交到剧本手里的一条已握手连接：读头 / 写响应都经 SSL
+         * @details 与明文的 ScriptedPeerConnection 同形，区别只在读写走 SSL_read/SSL_write；轮询仍用底层描述符上的 select，
+         *          因此收摊时同样不会卡在会话语义里
          */
         class ScriptedTlsPeerConnection
         {
@@ -946,6 +967,10 @@ namespace AsynGyanis::Net
             ScriptedTlsPeer(const ScriptedTlsPeer &)            = delete;
             ScriptedTlsPeer &operator=(const ScriptedTlsPeer &) = delete;
 
+            /**
+             * @brief 停 TLS 对端：置停止位再 join 工作线程
+             * @details join 早于上下文与成员销毁；证书/私钥由 m_context 持有，线程退出前不能释放
+             */
             ~ScriptedTlsPeer()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -1095,12 +1120,18 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 把监听描述符透出成测试访问器的 HttpsServer（模板夹具的 listeningPort 需要它）
+         * @details 只抬可见性，不复制实现：构造用 using 直接继承，两个访问器转调基类的 protected 成员，
+         *          因此被测的仍是真正的 HttpsServer
          */
         class AddressableHttpsServer final : public HttpsServer
         {
         public:
             using HttpsServer::HttpsServer;
 
+            /**
+             * @brief 取监听套接字的描述符
+             * @return int 监听描述符；未启动时为无效值
+             */
             [[nodiscard]] int listenDescriptor() const
             {
                 return m_acceptor.fileDescriptor();
@@ -1114,10 +1145,15 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 跑起一台真 TLS 起点（自签夹具证书）的夹具；起点上有基类注册的 /hello → served-hello
+         * @details 借用模式：事件循环线程与起点对象都由基类持有，本类只把「用什么证书、监听在哪」交给基类模板；
+         *          构造即 startServer()，销毁顺序由基类保证线程先停
          */
         class RunningTlsOriginFixture final : public HttpTestSupport::RunningServerFixture<AddressableHttpsServer>
         {
         public:
+            /**
+             * @brief 构造并立即启动起点；端口由内核分配，跑完后从基类取回
+             */
             RunningTlsOriginFixture() :
                 RunningServerFixture<AddressableHttpsServer>(HttpServerLimits{}, std::chrono::milliseconds{100}, HttpParserLimits{},
                                                              [](Core::EventLoop &serverLoop)
@@ -1130,7 +1166,11 @@ namespace AsynGyanis::Net
             }
         };
 
-        /// 一次实例路径请求的结局：成功留正文，失败留原因
+        /**
+         * @brief 一次实例路径请求的结局：成功留正文，失败留原因
+         * @details 与协程的返回值分工：协程本体只负责把结果写进这个槽，用例在线程里等它落定；两者互斥，
+         *          调用方先看 body 是否为空
+         */
         struct RequestOutcome
         {
             std::string body;
@@ -1180,7 +1220,11 @@ namespace AsynGyanis::Net
             loop.stop();
         }
 
-        /// 静态路径（每次调用现读环境）的结局：成功/失败 + 正文或原因
+        /**
+         * @brief 静态路径（每次调用现读环境）的结局：成功/失败 + 正文或原因
+         * @details 比 RequestOutcome 多一个 succeeded：静态入口把失败表达成 std::expected 的值，
+         *          空正文与「没发出去」必须分开，所以不能只看 body 是否为空
+         */
         struct StaticSendResult
         {
             bool        succeeded{false};

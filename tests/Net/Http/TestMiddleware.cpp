@@ -145,6 +145,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 记录型 Sink 的共享容器：Sink 被日志器接管后仍能读回内容
+         * @details 日志器接管 Sink 之后调用方拿不到 Sink 本体，所以正文与等级写进这份共享容器：
+         *          用例在链跑完之后按索引读回「第几条日志是哪个等级、写了什么」。锁保护两个向量，
+         *          因为中间件链跑在夹具的循环线程上，而断言跑在测试线程上。
          */
         struct LogRecords
         {
@@ -155,6 +158,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 只在内存里累积日志事件的测试 Sink
+         * @details 只把事件正文与等级追加进共享容器，不落盘也不格式化时间戳：用例判的是「这条路径
+         *          到底记没记、记成了什么等级」，与输出格式无关。
          */
         class RecordingSink final : public Base::LogSink
         {
@@ -273,6 +278,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 带后台事件循环线程的夹具：超时中间件需要真实的定时器与调度器驱动
+     * @details 超时中间件要靠真实定时器与调度器才会推进，协程在本线程上手工 resume 摆不出它。
+     *          SetUp 起线程并轮询等循环真的进入运行态，进不去就 GTEST_SKIP 而不是让用例在空转
+     *          的循环上等到超时；TearDown 请求停止并 join，保证每个用例的循环都是新的。
      */
     class MiddlewareLoopFixture : public ::testing::Test
     {
@@ -2419,7 +2427,11 @@ namespace AsynGyanis::Net
         return response;
     }
 
-    /// 一条只会认 "good-token" 的判定，顺带记下它被喂进去的原文与被问的次数
+    /**
+     * @brief 一条只会认 "good-token" 的判定，顺带记下它被喂进去的原文与被问的次数
+     * @details 记原文是为了验证中间件剥掉 scheme 前缀、且没有折过大小写；记次数是为了验证
+     *          「放行一条只问一次、被拒时也只问一次」这类调用次数断言。
+     */
     struct RecordingVerifier
     {
         std::string        credential;
@@ -2432,7 +2444,13 @@ namespace AsynGyanis::Net
         }
     };
 
-    /// 把一条 RecordingVerifier 接成中间件取值
+    /**
+     * @brief 把一条 RecordingVerifier 接成中间件取值
+     * @details 判定器以引用捕获进 options.verify：中间件按值持有 options，若捕获副本就把调用次数
+     *          记到了副本上，用例读回来的永远是 0。
+     * @param verifier 判定器本体，由用例持有并在链跑完后读回
+     * @return BearerAuthOptions 已装上 verify 的选项
+     */
     [[nodiscard]] BearerAuthOptions bearerOptionsWith(RecordingVerifier &verifier)
     {
         BearerAuthOptions options;

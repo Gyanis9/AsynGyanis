@@ -42,6 +42,7 @@ namespace
 
     /**
      * @brief 覆盖全部逻辑列类型的结构体（表名与列名都含空格，顺带验证标识符引用）
+     * @details 八列各占一种逻辑列类型：定长整型、文本、可空文本、浮点、布尔、无符号整型，外加两种拼法的二进制。列类型映射与 NOT NULL 判定都压在这一张表上，所以表名与列名特意带空格，顺带把标识符引用那条路也一起测了。
      */
     struct MigratedAccountRow
     {
@@ -57,6 +58,7 @@ namespace
 
     /**
      * @brief 端到端用例的结构体：三列，够验证「建表 → ORM 读写 → 删表」这条链路
+     * @details 三列刚好够跑完「建表 → ORM 读写 → 删表」这条链路；户名用中文，保证文本往返不是靠 ASCII 兜底才过的。
      */
     struct MigratedUserRow
     {
@@ -67,6 +69,7 @@ namespace
 
     /**
      * @brief 二进制列端到端用例的结构体：两种拼法各占一列，另加一列可空二进制
+     * @details payload 与 rawPayload 是同一逻辑列类型的两种拼法，另加一列可空二进制：零长载荷与 NULL 必须能分开，否则读回来分不清「空块」和「没值」。
      */
     struct MigratedBinaryRow
     {
@@ -78,6 +81,7 @@ namespace
 
     /**
      * @brief 主键列名与 kColumns 中的列名拼写不一致的结构体
+     * @details 只有一列 id，但特化里把 kPrimaryKey 写成 "Id"：大小写对不上，建表前就该被拒，而不是拖到查询时才炸。
      */
     struct BrokenPrimaryKeyRow
     {
@@ -86,6 +90,7 @@ namespace
 
     /**
      * @brief 未填表名的结构体：kTableName 保持主模板的空串
+     * @details kTableName 显式留空：完全特化不继承主模板的默认值，忘填表名时必须报错，不能生成 CREATE TABLE "" 这种空名字的语句。
      */
     struct MissingTableNameRow
     {
@@ -94,6 +99,7 @@ namespace
 
     /**
      * @brief 表名带库/模式前缀的结构体：迁移器只在连接的默认库内建表，这种写法必须被拒
+     * @details 表名带 shop. 前缀：存在性检查只看默认库，而查询侧会把表名逐段引用成 "shop"."migrated"，两边对不上，所以这种写法在建表前就该拒。
      */
     struct QualifiedTableNameRow
     {
@@ -102,6 +108,7 @@ namespace
 
     /**
      * @brief 列名带点号的结构体：DDL 会建成一个叫 "user.name" 的列，而读写侧按「表.列」分段引用
+     * @details 列名写成 "user.name"：DDL 会建出一个带点号的列，读写侧却按「表.列」分段解析，两套解释对不上，必须在建表前拒掉。
      */
     struct DottedColumnNameRow
     {
@@ -111,6 +118,10 @@ namespace
 
 } // namespace
 
+/**
+ * @brief MigratedAccountRow 的表定义：表名与列名都带空格
+ * @details 八列的顺序与结构体成员一致；DDL 与 DML 共用这一份列定义，引用符一旦分叉，建出来的表就查不动。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<MigratedAccountRow>
 {
@@ -129,6 +140,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<MigratedAccountRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief MigratedUserRow 的表定义：三列，列名与成员名一一对应
+ * @details 只用最朴素的列名，好在端到端用例里排除表名/列名特殊写法的干扰。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<MigratedUserRow>
 {
@@ -141,6 +156,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<MigratedUserRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief MigratedBinaryRow 的表定义：两列二进制加一列可空二进制
+ * @details raw_payload 用下划线拼法，与 payload 并列，验证两种拼法落到同一个列类型。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<MigratedBinaryRow>
 {
@@ -154,6 +173,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<MigratedBinaryRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief BrokenPrimaryKeyRow 的表定义：主键名大小写与列名不一致
+ * @details kColumns 里是 "id"，kPrimaryKey 写成 "Id"：这条不一致正是用例要拒的输入。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<BrokenPrimaryKeyRow>
 {
@@ -165,6 +188,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<BrokenPrimaryKeyRow>
     static constexpr std::string_view kPrimaryKey = "Id";
 };
 
+/**
+ * @brief MissingTableNameRow 的表定义：表名留空
+ * @details 完全特化不会继承主模板默认值，这里显式写空串，让「忘填表名」成为一个可以摆到用例里的状态。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<MissingTableNameRow>
 {
@@ -176,6 +203,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<MissingTableNameRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief QualifiedTableNameRow 的表定义：表名带库/模式前缀
+ * @details 迁移器只在连接的默认库内建表，这个前缀会让存在性检查与实际建表落到两个地方。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<QualifiedTableNameRow>
 {
@@ -187,6 +218,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<QualifiedTableNameRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief DottedColumnNameRow 的表定义：第二列名字里带点号
+ * @details 点号在「表.列」分段引用里是分隔符，用作列名必须被拒。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<DottedColumnNameRow>
 {
@@ -202,6 +237,7 @@ namespace
 {
     /**
      * @brief 自增主键行：id 由数据库生成，因此主键要声明成自增
+     * @details id 由数据库生成：结构体给初值 0，表特化里打开 kIsAutoIncrementPrimaryKey 开关，用来验证两套引擎各自的自增写法。
      */
     struct AutoIncrementTicketRow
     {
@@ -211,6 +247,7 @@ namespace
 
     /**
      * @brief 文本主键却声明自增的行：覆盖「这套引擎给不出自增写法」那条拒绝路径
+     * @details 主键是文本列却开着自增开关：这套引擎给不出「文本自增」的写法，必须走拒绝路径，而不是默默降级成普通主键。
      */
     struct TextKeyAutoIncrementRow
     {
@@ -219,6 +256,10 @@ namespace
     };
 } // namespace
 
+/**
+ * @brief AutoIncrementTicketRow 的表定义：主键声明为自增
+ * @details 打开自增开关后，两套引擎各自给出该引擎的写法，用例按文本钉住。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AutoIncrementTicketRow>
 {
@@ -231,6 +272,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AutoIncrementTicketRow>
     static constexpr bool             kIsAutoIncrementPrimaryKey = true;
 };
 
+/**
+ * @brief TextKeyAutoIncrementRow 的表定义：文本主键却开着自增开关
+ * @details 这份定义本身是自洽的，错在组合：文本主键没有自增写法，引擎必须拒绝而不是忽略开关。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<TextKeyAutoIncrementRow>
 {
@@ -696,6 +741,7 @@ namespace
 {
     /**
      * @brief 表结构的第一版：只有两列
+     * @details 演进用例的起点：表里只有 id 与 name 两列，先按这一版把表建出来，下一步再拿 V2 去补列。
      */
     struct EvolvedAccountV1
     {
@@ -705,6 +751,7 @@ namespace
 
     /**
      * @brief 表结构的第二版：多出一个可空列（新增成员按 std::optional 声明）
+     * @details 比 V1 多一个可空 nickname：新增成员按 std::optional 声明，补列时旧行留 NULL 才算合法，这条对应迁移器的允许面。
      */
     struct EvolvedAccountV2
     {
@@ -715,6 +762,7 @@ namespace
 
     /**
      * @brief 第二版的另一种写法：新增列不可空（必须被拒）
+     * @details 新增列声明成不可空：已有行拿不出值可填，补列必须被拒，这条对应迁移器的拒绝面。
      */
     struct EvolvedAccountV2NotNull
     {
@@ -724,6 +772,10 @@ namespace
     };
 } // namespace
 
+/**
+ * @brief EvolvedAccountV1 的表定义：目标表的初版结构
+ * @details 与 V2 共用同一个表名，先按这版建表，才有「表已存在、结构体多出一列」的场景。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<EvolvedAccountV1>
 {
@@ -735,6 +787,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<EvolvedAccountV1>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief EvolvedAccountV2 的表定义：同一张表多出可空列
+ * @details 表名与 V1 相同，多出来的 nickname 可空，补列语句应当直接放行。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<EvolvedAccountV2>
 {
@@ -748,6 +804,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<EvolvedAccountV2>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief EvolvedAccountV2NotNull 的表定义：多出的列不可空
+ * @details 表名仍与 V1 相同，新增列没有默认值可给旧行，补列必须被拒。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<EvolvedAccountV2NotNull>
 {

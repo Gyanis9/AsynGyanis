@@ -16,7 +16,11 @@ namespace AsynGyanis::Net
         /// 未识别扩展名/无扩展名时的兜底媒体类型，实现里是私有常量，这里按同一口径复述
         constexpr const char *kFallbackMimeType = "application/octet-stream";
 
-        /// 一条「文件路径 → 期望 MIME」的查表样例
+        /**
+         * @brief 一条「文件路径 → 期望 MIME」的查表样例
+         * @details 用 const char* 而不是 std::string：整张表是编译期常量数组，逐条跑用例时只读不建堆对象，
+         *          路径与期望值成对写在表里，加一条扩展名映射就加一行。
+         */
         struct MimeMappingCase
         {
             const char *filePath;         ///< 传给 contentTypeForFile 的路径或文件名
@@ -34,6 +38,10 @@ namespace AsynGyanis::Net
         {
         };
 
+        /**
+         * @brief 命中分支：Candidate 真有 sendFile 静态成员时派生自 true_type
+         * @details 与主模板的 false_type 成对：谁把零拷贝发送塞回 FileSender，这条就翻成 true，用例 static_assert 立即失败。
+         */
         template<typename Candidate>
         struct HasSendFile<Candidate, std::void_t<decltype(Candidate::sendFile(std::declval<const std::string &>()))>> : std::true_type
         {

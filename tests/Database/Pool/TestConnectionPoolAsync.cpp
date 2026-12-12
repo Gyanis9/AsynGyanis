@@ -53,7 +53,11 @@ namespace AsynGyanis::Database
         /// 全局那份 TestSupport 的别名：本文件在 AsynGyanis::Database 里，裸写 TestSupport:: 会撞到本模块的同名空间
         namespace SharedTestSupport = ::AsynGyanis::TestSupport;
 
-        /// 一次异步获取的观测结果
+        /**
+         * @brief 一次异步获取的观测结果
+         * @details 由协程写、用例读，中间靠 finished 的 release/acquire 配对交接：只置原子标记
+         *          而不加锁，是因为要验证的正是「恢复发生在哪个线程」，加锁会把恢复点挪走
+         */
         struct AcquireProbe
         {
             std::optional<PooledConnection> connection;      ///< 拿到的连接（恢复后写入）

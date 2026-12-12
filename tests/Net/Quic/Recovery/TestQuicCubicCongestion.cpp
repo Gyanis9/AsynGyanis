@@ -76,14 +76,29 @@ namespace AsynGyanis::Net
             ++packetNumber;
         }
 
-        /// §4.2 图 1 与图 2：由 W_max/（段）、cwnd_epoch（段）与时刻 t（秒）算 W_cubic(t)（段）
+        /**
+         * @brief §4.2 图 1 与图 2：由 W_max（段）、K（秒）与时刻 t（秒）算 W_cubic(t)（段）
+         * @details 曲线以 (K, W_max) 为拐点：t < K 时三次项为负、窗口短暂回落到 W_max 之下，t > K 后才重新爬升；
+         *          这里逐字照抄草案公式而不是调被测实现，才能把「被测实现是否算对了这条曲线」当成独立判据。
+         * @param secondsSinceEpoch 距本轮拥塞事件起点的秒数 t
+         * @param kSeconds 曲线拐点 K（秒），由 cubicKSeconds 按两窗差值算出
+         * @param wMaxSegments 本轮拥塞前的最大窗口 W_max（段）
+         * @return W_cubic(t)，单位换算成段
+         */
         double cubicSegments(const double secondsSinceEpoch, const double kSeconds, const double wMaxSegments)
         {
             const double offset = secondsSinceEpoch - kSeconds;
             return kCubicC * offset * offset * offset + wMaxSegments;
         }
 
-        /// §4.2 图 2：K = cbrt((W_max − cwnd_epoch) / C)，单位秒（两窗都按段）
+        /**
+         * @brief §4.2 图 2：K = cbrt((W_max − cwnd_epoch) / C)，单位秒（两窗都按段）
+         * @details 两窗相等时差值为 0、K 也为 0，曲线立刻从 W_max 继续增长；差值取 max(0, …) 是为了容住
+         *          拥塞后窗口反被调大这种边界，避免对负数开三次方得到无意义的拐点。
+         * @param wMaxSegments 本轮拥塞前的最大窗口 W_max（段）
+         * @param cwndEpochSegments 拥塞事件发生时的窗口 cwnd_epoch（段）
+         * @return 拐点 K，单位秒
+         */
         double cubicKSeconds(const double wMaxSegments, const double cwndEpochSegments)
         {
             return std::cbrt(std::max(0.0, (wMaxSegments - cwndEpochSegments) / kCubicC));

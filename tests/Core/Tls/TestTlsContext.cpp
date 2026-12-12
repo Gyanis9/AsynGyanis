@@ -57,7 +57,11 @@ namespace AsynGyanis::Core
         /// 交替推进两端的轮数上限：一次握手只要数个来回，超出上限说明是环境异常而非被测语义
         constexpr int kMaximumHandshakeRounds = 64;
 
-        /// 握手结果快照：只保留断言需要的信息，不持有任何 OpenSSL 对象
+        /**
+         * @brief 握手结果快照：只保留断言需要的信息，不持有任何 OpenSSL 对象
+         * @details 失败当时就把 OpenSSL 错误串与校验结果抄进来：错误栈是线程局部的、读取即清空，
+         *           断言失败提前返回时没法再查一次；因此快照用值语义存文本与数字，不存 SSL/X509 指针
+         */
         struct HandshakeOutcome
         {
             bool        serverCompleted{false};            ///< 服务端是否完成握手
@@ -79,7 +83,11 @@ namespace AsynGyanis::Core
             bool        serverReused{false};               ///< 服务端视角本次握手命中了会话恢复
         };
 
-        /// SSL 对象释放器，供 unique_ptr 在断言提前返回时也不泄漏
+        /**
+         * @brief SSL 对象释放器，供 unique_ptr 在断言提前返回时也不泄漏
+         * @details 只调 SSL_free：会话、证书等由它按引用计数处理，这里不重复释放；operator() 标 noexcept，
+         *           断言提前返回触发栈展开时也不会在析构路径上再抛
+         */
         struct SslDeleter
         {
             void operator()(SSL *sslHandle) const noexcept
@@ -283,7 +291,10 @@ namespace AsynGyanis::Core
             return outcome;
         }
 
-        /// SSL_CTX 释放器，客户端上下文在断言提前返回时也不会泄漏
+        /**
+         * @brief SSL_CTX 释放器，客户端上下文在断言提前返回时也不会泄漏
+         * @details 只调 SSL_CTX_free；与 SslDeleter 分开是因为两者管的是不同层级的对象，混用会误释父上下文
+         */
         struct SslContextDeleter
         {
             void operator()(SSL_CTX *context) const noexcept
@@ -850,6 +861,11 @@ namespace AsynGyanis::Core
 #endif
             }
 
+            /**
+             * @brief 还原构造时记下的变量值；原来不存在就重新抹掉
+             * @details Windows 上 _putenv_s 只能置空串、无法删变量，因此「原来没有」这一支与 POSIX 的 unsetenv 不等价，
+             *           测试里用到的变量本来就不该依赖这个差别
+             */
             ~ScopedEnvironmentVariable()
             {
 #if ASYN_PLATFORM_WIN32
@@ -1662,7 +1678,11 @@ namespace AsynGyanis::Core
 
     namespace
     {
-        /// 会话恢复的一次尝试：同一客户端上下文跑两次握手，第二次携带第一次的会话
+        /**
+         * @brief 会话恢复的一次尝试：同一客户端上下文跑两次握手，第二次携带第一次的会话
+         * @details 两次握手必须共用同一个客户端上下文：会话缓存挂在上下文上，换个上下文就算给了 session 也命中不了；
+         *           因此这里同时留下两次快照，用来分辨「第二次自己失败了」与「本就没恢复」
+         */
         struct ResumptionOutcome
         {
             HandshakeOutcome first;                        ///< 第一次（全量）握手
@@ -1672,7 +1692,11 @@ namespace AsynGyanis::Core
             bool             secondSetupFailed{false};     ///< 第二次握手的环境失败
         };
 
-        /// 一次握手的结果：快照 + 可选的客户端会话（新引用，析构自动释放）
+        /**
+         * @brief 一次握手的结果：快照 + 可选的客户端会话（新引用，析构自动释放）
+         * @details SSL_get1_session 交出的是加过引用的新会话，必须配 SSL_SESSION_free；写成 unique_ptr 加自定义删除器，
+         *           断言提前返回时也不会泄漏
+         */
         struct HandshakeWithSession
         {
             HandshakeOutcome                                          outcome;                             ///< 握手快照
@@ -2574,7 +2598,11 @@ namespace AsynGyanis::Core
             return path;
         }
 
-        /// 一套装订测试材料：非自签叶证书与与之匹配的 OCSP 响应
+        /**
+         * @brief 一套装订测试材料：非自签叶证书与与之匹配的 OCSP 响应
+         * @details 叶证书必须不是自签：自签时 OpenSSL 认定装订不适用，用例就测不到校验路径；响应按叶证书序列号造，
+         *           所以除文件路径外还留一份 DER 字节，供需要直接喂内存的场景使用
+         */
         struct StaplingTestMaterial
         {
             std::filesystem::path leafCertificatePath; ///< 叶证书 PEM（非自签）
@@ -2617,7 +2645,13 @@ namespace AsynGyanis::Core
             return material;
         }
 
-        /// 请求 OCSP 状态跑一次 TLS 1.2 握手（OCSP 用例的公共形态）
+        /**
+         * @brief 请求 OCSP 状态跑一次 TLS 1.2 握手（OCSP 用例的公共形态）
+         * @details 固定锁 TLS 1.2：TLS 1.3 的状态请求走的是不同的扩展流程，这里的公共形态只覆盖 1.2 那条；
+         *           客户端上下文每次现建，避免上一个用例留下的会话缓存把握手短路掉
+         * @param serverContext 服务端上下文（证书与可选装订响应已装好）
+         * @return HandshakeOutcome 两端结论；setupFailed 表示客户端上下文建不起来
+         */
         HandshakeOutcome runHandshakeRequestingOcspStatus(SSL_CTX *serverContext)
         {
             SslContextPointer clientContext = createClientContext();
@@ -2631,7 +2665,11 @@ namespace AsynGyanis::Core
             return runInProcessHandshake(serverContext, clientContext.get(), false, false, kHttp11AlpnWireFormat, sizeof(kHttp11AlpnWireFormat), true);
         }
 
-        /// 一次真实 TlsSocket 握手的结论：两端各自是否完成与失败原因
+        /**
+         * @brief 一次真实 TlsSocket 握手的结论：两端各自是否完成与失败原因
+         * @details 与内存 BIO 版快照分开定义：这一版走真实描述符与 TlsSocket 的校验回调，失败原因来自 SSL_get_error
+         *           而不是内存 BIO 的读写计数
+         */
         struct TlsSocketHandshakeOutcome
         {
             bool        serverCompleted{false}; ///< 服务端握手是否完成
@@ -2645,6 +2683,7 @@ namespace AsynGyanis::Core
          * @brief 用一对本机描述符跑真实 TlsSocket 握手，覆盖客户端在 SSL_connect 之后的校验路径
          * @param serverContext 服务端上下文（证书与可选装订响应已装好）
          * @param clientContext 客户端上下文（信任库与对端校验已开）
+         * @return TlsSocketHandsh
          * @return TlsSocketHandshakeOutcome 两端结论；setupFailed 表示描述符或 SSL 建不起来
          */
         TlsSocketHandshakeOutcome runTlsSocketHandshake(TlsContext &serverContext, TlsContext &clientContext)

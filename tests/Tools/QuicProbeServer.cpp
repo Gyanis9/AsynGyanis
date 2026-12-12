@@ -76,6 +76,12 @@ namespace
         bool adoptThroughSelfChannel{false};
     };
 
+    /**
+     * @brief 把全部开关打到 stderr
+     * @param programName argv[0]，用于拼出可直接复制的调用示例
+     * @details 打到 stderr 而不是 stdout：探针脚本按行读 stdout 当协议输出，用法说明混进去会被当成数据。
+     *          每个开关的默认值与「0/负数各代表什么」都写在文案里，脚本作者不必翻源码
+     */
     void printUsage(const char *programName)
     {
         std::fprintf(stderr,
@@ -134,6 +140,14 @@ namespace
         }
     }
 
+    /**
+     * @brief 逐个辨认开关，把文本收进 Options
+     * @param argc 进程参数个数
+     * @param argv 原样收到的进程参数（argv[0] 被跳过）
+     * @return Options 全部开关的解析结果；取值缺失或越界时直接 failWith 退出（退出码 2）
+     * @details 遇到未知开关就拒绝启动，而不是忽略后按默认值跑：默认值拼出来的形态没人测过，
+     *          静默跑起来比直接报错更难排查。数值一律先按文本收、再解析，解析失败报出原始文本
+     */
     Options parseArguments(const int argc, char **argv)
     {
         Options options;
@@ -368,6 +382,15 @@ namespace
     }
 } // namespace
 
+    /**
+     * @brief 按命令行摆出探针服务端并跑起来
+     * @param argc 进程参数个数
+     * @param argv 进程参数，交给 parseArguments 解析
+     * @return int 0 表示正常收尾；1 表示套接字库初始化失败；参数问题由 failWith 以 2 退出
+     * @details 先解析参数再初始化套接字：参数不对时不该留下任何运行时副作用。装配顺序要紧——
+     *          限流器只在 perIpLimit > 0 时才建（0 即不限），地址验证令牌寿命负数表示「命令行没给、用库默认」，
+     *          0 才是显式关闭；两条判据不能合成一个 > 0 的判断
+     */
 int main(const int argc, char **argv)
 {
     const Options options = parseArguments(argc, argv);

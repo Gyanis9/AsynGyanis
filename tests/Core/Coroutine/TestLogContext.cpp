@@ -17,20 +17,28 @@ namespace AsynGyanis::Core
     {
         /**
          * @brief 手动放行的挂起点：把恢复时刻完全交给用例，且可以从另一条线程恢复
+         * @details await_ready 恒返回 false，保证 co_await 一定走挂起路径；await_suspend 只把
+         *          协程句柄存下来，恢复由用例线程调 resume() 触发，因此可以精确断言挂起后没有进展。
          */
         class ManualGate
         {
         public:
+            /**
+             * @brief 永不就绪：强制 co_await 走挂起路径，恢复时刻完全由用例决定
+             * @return bool 恒为 false，一律先挂起
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return false;
             }
 
+            /// 只记下被挂起的协程句柄，真正的恢复动作留给 resume()
             void await_suspend(const std::coroutine_handle<> handle) noexcept
             {
                 m_handle = handle;
             }
 
+            /// 无结果产出：这道门只控制时序，恢复后协程直接往下执行
             void await_resume() const noexcept
             {
             }

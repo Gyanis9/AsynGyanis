@@ -53,7 +53,10 @@ namespace AsynGyanis::Net
     {
         using namespace HttpTestSupport;
 
-        /// 明文连接的限额：超时四项都放宽，用例只关心协议行为
+        /**
+         * @brief 明文连接的限额：超时四项都放宽，用例只关心协议行为
+         * @return HttpServerLimits 四项超时都是 10 秒、其余字段取默认值的限额
+         */
         HttpServerLimits makeCleartextLimits()
         {
             HttpServerLimits limits;
@@ -180,7 +183,10 @@ namespace AsynGyanis::Net
                                            streamId);
         }
 
-        /// 一条明文 h2 客户端：只负责「发字节、把收到的字节解成帧」
+        /**
+         * @brief 一条明文 h2 客户端：只负责「发字节、把收到的字节解成帧」
+         * @details 连接在构造时连上服务端端口，之后用例只通过 sendBytes 写、通过读循环把字节解成帧；套接字读写与帧解码都收在这里，用例正文就只剩断言。
+         */
         class CleartextHttp2Client
         {
         public:
@@ -192,6 +198,10 @@ namespace AsynGyanis::Net
             {
             }
 
+            /**
+             * @brief 连接是否已握上服务端
+             * @return true 表示套接字已连上服务端
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return m_socket.isValid();
@@ -269,6 +279,9 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 立刻关掉套接字，不等缓冲里剩下的字节出去
+             */
             void closeNow()
             {
                 m_socket.closeNow();

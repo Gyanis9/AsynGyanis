@@ -66,6 +66,10 @@ namespace AsynGyanis::Core
         class ManualGate
         {
         public:
+            /**
+             * @brief 恒不立即完成：任何 await 都会先挂起，把恢复权交给 open()
+             * @return 恒为 false（本门从不走快速通道）
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return false;
@@ -76,6 +80,9 @@ namespace AsynGyanis::Core
                 m_handle = handle;
             }
 
+            /**
+             * @brief 恢复时不产出任何值：本门只用来卡住时机，不携带结果
+             */
             void await_resume() const noexcept
             {
             }
@@ -95,6 +102,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一条被记录下来的日志事件（只留断言要用的两项）
+         * @details 只留级别与正文：格式与时间戳由 Logger 决定，夹具要断言的是
+         *          「哪条级别的哪句消息到达了 Sink」，多存反而要跟着格式化器改
          */
         struct RecordedEntry
         {
@@ -102,7 +111,11 @@ namespace AsynGyanis::Core
             std::string    message; ///< 正文
         };
 
-        /// 用例与 Sink 共享的记录容器：Sink 被日志器接管后，用例仍能从这份引用读回事件
+        /**
+         * @brief 用例与 Sink 共享的记录容器
+         * @details Sink 被日志器接管后生命周期由日志器管，用例只能从这份共享引用读回事件；
+         *          容器自带互斥锁，因为写入可能发生在协程恢复的线程上
+         */
         struct RecordCollector
         {
             std::mutex                 mutex;   ///< 保护 entries
@@ -111,6 +124,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 把事件收进内存的记录型 Sink
+         * @details 不落盘、不过滤：级别预筛由 Logger 负责，这里只原样留存，
+         *          以便用例区分「日志器根本没发出来」和「Sink 收到了却写错」
          */
         class RecordingSink final : public Base::LogSink
         {
@@ -154,6 +169,11 @@ namespace AsynGyanis::Core
             /// 显式默认构造：本类的用途是「离开作用域时清掉 Sink」，构造本身无事可做
             RootSinkGuard() = default;
 
+            /**
+             * @brief 离开作用域时摘掉 root 日志器上的 Sink
+             * @details 放在析构里而不是用例末尾手工清理：中途 ASSERT 失败会提前返回，
+             *          只有析构能保证 Sink 一定被摘掉，不污染后续用例
+             */
             ~RootSinkGuard()
             {
                 Base::LoggerRegistry::instance().getRootLogger().clearSinks();

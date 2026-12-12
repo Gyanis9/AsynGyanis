@@ -65,6 +65,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一次「带取消令牌」的等待结果
+         * @details 就绪与取消分开记：等待器被取消时会交回 false，但「已取消」这件事本身还要能
+         *          断言——两者都写进同一个 bool 就分不清「没人发事件」与「令牌救了场」。
          */
         struct CancellableWaitResult
         {
@@ -576,7 +578,11 @@ namespace AsynGyanis::Core
          */
         struct ThrowOnResume
         {
-            /// 协程机制要求的成员名固定为 promise_type，实现体仍按仓库命名规范取名
+            /**
+             * @brief 协程机制要求的成员名固定为 promise_type，实现体仍按仓库命名规范取名
+             * @details 与仓库里的 Task 不同，这里的 unhandled_exception 不把异常存进成员，而是
+             *          就地重抛。正因如此异常会从 resume() 穿出，handleEvents 的兜底圈才有东西可抓。
+             */
             struct Promise
             {
                 std::suspend_always initial_suspend() noexcept

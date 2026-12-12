@@ -74,7 +74,12 @@ namespace AsynGyanis::Net
             return Tracer::create(configuration);
         }
 
-        /// 按 JSON 版式记录的共享容器
+        /**
+         * @brief 按 JSON 版式记录的共享容器
+         * @details 存的是格式化后的整行而不是 LogEvent：格式化器要从当前作用域与线程上下文取
+         *          trace_id 等字段，用例断言落盘形态就只能留成品。格式化挪到锁外做，锁只包
+         *          push_back，避免格式化期间把整列日志阻塞住。
+         */
         struct JsonLogRecords
         {
             std::mutex               mutex; ///< 保护 lines
@@ -83,6 +88,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 按 JSON 版式记录日志行的 Sink（上下文由格式化器读取当前作用域，不在 event.message 里）
+         * @details write 里当场格式化而不是存裸事件：LogEvent 的时间戳、线程名与作用域上下文都要在
+         *           写日志那一刻取值，事后再格式化会读到已变化的上下文。flush 故意留空——记录在 write 里
+         *           已经落到 vector，没有落盘缓冲可刷。
          */
         class JsonLineSink final : public Base::LogSink
         {
@@ -98,6 +106,9 @@ namespace AsynGyanis::Net
                 m_records->lines.push_back(line);
             }
 
+            /**
+             * @brief 留空：记录在 write 里已进内存容器，没有落盘缓冲可刷
+             */
             void flush() override
             {
             }
@@ -176,6 +187,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 不可信取值用例的参数
+         * @details 把说明和取值绑在一起而不是存两个平行数组：断言失败时直接把 description 打进
+         *          信息里，看日志就能认出是三种取值中的哪一种，不必回查下标。
          */
         struct UnacceptableRequestIdCase
         {

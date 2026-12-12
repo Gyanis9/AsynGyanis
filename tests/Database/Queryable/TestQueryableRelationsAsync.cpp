@@ -38,14 +38,22 @@ namespace
     using AsynGyanis::Database::Queryable::TableSchema;
     using AsynGyanis::Database::TestSupport::EventLoopThread;
 
-    /// 作者（多对一的「一」）
+    /**
+     * @brief 作者（多对一的「一」）
+     * @details 单表里没有指向别处的键，只作为帖子 author 关系被装载进来的目标行；
+     *          装载不到时帖子的 author 保持空 optional，用例据此判「没有作者」与「作者字段没填」的区别。
+     */
     struct AsyncRelationAuthor
     {
         std::int64_t id;   ///< 主键
         std::string  name; ///< 姓名
     };
 
-    /// 评论（一对多的「多」）
+    /**
+     * @brief 评论（一对多的「多」）
+     * @details 外键 postId 落在子表这一侧，因此装载按「父 id 查子表」一次取回；
+     *          子行返回顺序本仓没有声明口，用例按文本集合比对，不依赖顺序。
+     */
     struct AsyncRelationComment
     {
         std::int64_t id;     ///< 主键
@@ -53,7 +61,11 @@ namespace
         std::string  text;   ///< 正文
     };
 
-    /// 帖子：两条关系成员都不进 kColumns（它们不是列），只进 kRelations
+    /**
+     * @brief 帖子：两条关系成员都不进 kColumns（它们不是列），只进 kRelations
+     * @details author 与 comments 是装载结果的落点而不是数据库列，因此映射里只登记 id/title/authorId 三列；
+     *          一旦把它们误写进 kColumns，编译期取列地址就会失败——这条约束由类型本身钉住。
+     */
     struct AsyncRelationPost
     {
         std::int64_t                       id;       ///< 主键
@@ -75,6 +87,10 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief AsyncRelationAuthor 的表映射：只登记 id 与 name 两列，供多对一的「一」侧装载
+ * @details 没有外键列：装载方向是「帖子 author_id → 作者 id」，子表侧不出现引用。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsyncRelationAuthor>
 {
@@ -86,6 +102,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AsyncRelationAuthor>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief AsyncRelationComment 的表映射：post_id 作为外键列，供一对多的「多」侧按父 id 批量取回
+ * @details 一次取回父 id 下的全部子行，避免逐条查询；返回顺序本仓不声明，用例按文本集合比对。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsyncRelationComment>
 {
@@ -98,6 +118,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AsyncRelationComment>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief AsyncRelationPost 的表映射：三列落库，kRelations 另外声明 author 与 comments 两条装载关系
+ * @details 关系成员不能写进 kColumns——它们不是列，误写后取列地址会编译失败，这条约束由类型钉住。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsyncRelationPost>
 {

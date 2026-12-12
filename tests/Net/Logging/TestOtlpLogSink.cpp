@@ -34,7 +34,11 @@ namespace AsynGyanis::Net
             return {Base::LogLevel::Info, std::chrono::system_clock::now(), "tid", Base::SourceLocation::current(), "export-test", std::move(message)};
         }
 
-        /// 采集端替身：按开关回 500 或 200，并记下收到的批数
+        /**
+         * @brief 采集端替身：按开关回 500 或 200，并记下收到的批数
+         * @details fail 默认置真，因此每条重试用例都从「对端拒绝」这一侧起步，必须显式放开才转成功；lastBody 由 bodyMutex
+         *          保护，导出线程写、断言线程读，属性检查靠它核对最后一份请求正文而不是靠计数器。
+         */
         struct CollectorState
         {
             std::atomic<bool>          fail{true};   ///< true = 回 500

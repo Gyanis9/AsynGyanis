@@ -138,6 +138,9 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 把一次日志写入接到闸口上的 Sink：只用来卡住线程，不落地任何内容
+         * @details 用例要的只是「写线程此刻正停在 write 里」这个状态，内容一律丢弃，因此闸口进入
+         *          就是整条 write 的全部工作。用它替代真实 Sink 的好处是卡点确定：放行之前写线程
+         *          一定不会往下走，断言不必靠 sleep 猜。
          */
         class GatedSink final : public LogSink
         {
@@ -186,6 +189,8 @@ namespace AsynGyanis::Base
             {
             }
 
+            ///
+            /// @brief 放行闸口并接回两条线程，任何退出路径都走这一套
             ~GateCleanup()
             {
                 m_gate.release();
@@ -276,6 +281,8 @@ namespace AsynGyanis::Base
             RootSinkScope(const RootSinkScope &)            = delete;
             RootSinkScope &operator=(const RootSinkScope &) = delete;
 
+            ///
+            /// @brief 作用域结束时清空整棵 root 日志器，摘掉本用例挂上去的 Sink
             ~RootSinkScope()
             {
                 LoggerRegistry::instance().clear();
@@ -2593,6 +2600,12 @@ port: 9090
         writeFile("cfg.yaml", "value: first\n");
         ASSERT_TRUE(configuration().loadFromDirectory(directory()).success);
 
+        /**
+         * @brief 热重载回调留下的两个标记：进过回调、又从回调里回来过
+         * @details 两个 atomic 而非一个：只记「进过」判不出死锁——卡在回调里同样是进过。回调在
+         *          看到已关闭后还会再 enable 一次，两个标记都置位才说明这条路径没有被关闭一侧的
+         *          锁拖住。读侧在用例线程，写侧在重载线程，故用 acquire/release。
+         */
         struct CallbackState
         {
             std::atomic<bool> entered{false};

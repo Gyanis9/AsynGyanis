@@ -28,7 +28,11 @@ namespace AsynGyanis::Core
             return count;
         }
 
-        /// 按名字取一条读数；没登记过返回 nullopt 语义用 hasValue 表达
+        /**
+         * @brief 按名字取读数的结果：命中标志与命中值一起返回，调用方不必再单独查一次存在性
+         * @details found 为 false 时 sample 保持默认构造值，用例只需断言 found；findByName 对注册表
+         *          当前的样本列表做一次线性扫描，命中即按值拷出，因此 sample 是独立副本。
+         */
         struct SampleLookup
         {
             bool                found{false};

@@ -101,7 +101,12 @@ namespace AsynGyanis::Net
             return keys;
         }
 
-        /// 附录 A.5 那组 ChaCha20 密钥（密钥、IV、头部保护密钥都取自 RFC 原文）
+        /**
+         * @brief 附录 A.5 那组 ChaCha20 密钥（密钥、IV、头部保护密钥都取自 RFC 原文）
+         * @details 三个字段各自对应 RFC 测试向量里的一段，解析后原样拷进密钥组、不做任何派生：
+         *          用例要证的是「与标准文档逐字节一致」，一旦中间换算过，失败就分不清是组包器错了还是取值错了。
+         * @return QuicPacketKeys 已填好 ChaCha20Poly1305 三项密钥的密钥组
+         */
         QuicPacketKeys chacha20Keys()
         {
             return makeFullKeys(QuicCipherSuite::ChaCha20Poly1305, kAppendixA5KeyHex, kAppendixA5InitializationVectorHex, kAppendixA5HeaderProtectionKeyHex);

@@ -21,7 +21,12 @@ namespace AsynGyanis::Core
 {
     namespace
     {
-        /// 只统计 close() 次数的被监视对象：DeadlineGuard 只要求这一个接口
+        /**
+         * @brief 只统计 close() 次数的被监视对象
+         * @details DeadlineGuard 对被监视对象只提供一个要求：提供 close()；探针因此只留一个计数器。
+         *          两个用例靠它区分「到点关闭」与「提前销毁后不该再碰」：计数不是原子量，写它的
+         *          是循环线程，读它的测试线程只在 loop.run() 返回之后才读，两段不重叠。
+         */
         struct CloseProbe
         {
             int closeCount{0};

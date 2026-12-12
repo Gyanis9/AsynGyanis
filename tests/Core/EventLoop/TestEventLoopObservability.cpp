@@ -50,6 +50,7 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 把 root 日志器收到的消息原文收进共享表，用于断言「这条告警到底报了没有」
+         * @details 只把 event.message 收进共享表，级别、时间戳与线程号一律不记：本用例要证的是「那条警报报了没有」，多存字段只会在比对时引入噪声。
          */
         class RecordingSink final : public Base::LogSink
         {
@@ -96,6 +97,9 @@ namespace AsynGyanis::Core
             RootSinkScope(const RootSinkScope &)            = delete;
             RootSinkScope &operator=(const RootSinkScope &) = delete;
 
+            /**
+             * @brief 析构把整棵 root 日志器换掉，摘掉本用例挂上去的 Sink
+             */
             ~RootSinkScope()
             {
                 Base::LoggerRegistry::instance().clear();
@@ -119,7 +123,10 @@ namespace AsynGyanis::Core
             return std::nullopt;
         }
 
-        /// 把一条空可调用体投给循环，并等这一轮真的跑完（工作段计数落下）
+        /**
+         * @brief 把一条空可调用体投给循环，并等这一轮真的跑完（工作段计数落下）
+         * @param driver 承载这一轮的事件循环线程
+         */
         void runOneRound(EventLoopThread &driver)
         {
             const auto        segmentsBefore = driver.loop().snapshot().completedWorkingSegments;

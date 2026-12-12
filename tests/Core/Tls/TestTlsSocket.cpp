@@ -215,7 +215,12 @@ namespace AsynGyanis::Core
 
     namespace
     {
-        /// 客户端一侧裸上下文的释放器：Core::TlsContext 只有服务端形态（TLS_server_method）
+        /**
+         * @brief 客户端一侧裸上下文的释放器：Core::TlsContext 只有服务端形态（TLS_server_method）
+         * @details 客户端上下文只能自己 SSL_CTX_new(TLS_client_method())，因此要用自由函数当删除器；
+         *           写成 inline 是为了让 &destroyClientContext 能在同一头文件里的多处 unique_ptr 声明上复用
+         * @param context 待释放的客户端上下文；空指针时 SSL_CTX_free 为空操作
+         */
         inline void destroyClientContext(SSL_CTX *const context) noexcept
         {
             SSL_CTX_free(context);
@@ -415,6 +420,8 @@ namespace AsynGyanis::Core
     {
         /**
          * @brief 一条已终结协程的失败观测：异常是不是框架的运行期故障，以及它的文案
+         * @details 只分两档而不是逐类型记：用例要看的是「调用方能否用框架基类统一捕获」，多记一级没有断言会用到；
+         *          文案原样保留，因为断言比的是「哪条操作失败」的前缀，改写就会失配
          */
         struct FailureObservation
         {
@@ -425,6 +432,8 @@ namespace AsynGyanis::Core
         /**
          * @brief 取出已终结协程里的异常，一次观测同时给出类型归属与文案
          * @details 这三条路径都在单次 resume 内就走到抛出点，因此不需要轮询也不需要等 I/O
+         * @param task 已终结的协程；取 promise 里的 result 会在异常路径上重新抛出
+         * @return FailureObservation 类型归属与文案；没有异常时返回默认构造（非核心异常、空文案）
          */
         template<typename TaskType>
         FailureObservation observeFailure(TaskType &task)
@@ -729,6 +738,9 @@ namespace AsynGyanis::Core
          * @brief 对照组：把两侧 TlsSocket 建起来又销毁，但一次握手都不做
          * @details 要减掉的是「我们这一层的接线成本」：SSL 对象、AsyncSocket、IoWatcher 注册
          *          （IOCP 上还要发探针）都在这一步发生。不减掉就会全记到握手本身头上。
+         * @param loop 事件循环
+         * @param serverContext 服务端上下文
+         * @param clientContext 客户端上下文（裸 SSL_CTX）
          * @return true 这一步做完了（对照组只关心「有没有空转」）
          */
         bool runOneTlsSessionSetup(EventLoop &loop, TlsContext &serverContext, SSL_CTX &clientContext)
@@ -959,13 +971,21 @@ namespace AsynGyanis::Core
 
             ~MemoryBioTlsServer() = default;
 
-            /// 内存 BIO 与 SSL 是否都已就绪
+            /**
+             * @brief 内存 BIO 与 SSL 是否都已就绪
+             * @return bool SSL 已建起来即为 true（手工 set0 过 BIO 才算就绪）
+             */
             [[nodiscard]] bool isReady() const noexcept
             {
                 return m_ssl != nullptr;
             }
 
-            /// 推进一次握手：先收净可读字节，再让 OpenSSL 走一步，最后把产出的记录送上通路
+            /**
+             * @brief 推进一次握手：先收净可读字节，再让 OpenSSL 走一步，最后把产出的记录送上通路
+             * @details 三步固定顺序是内存 BIO 形态的关键：不先喂输入，SSL_do_handshake 会因 WANT_READ 原地打转；
+             *           不刷输出，对端下一轮读不到记录
+             * @return bool 本次推进后握手已完成（SSL_do_handshake 返回 1）
+             */
             bool stepHandshake()
             {
                 if (!m_ssl)

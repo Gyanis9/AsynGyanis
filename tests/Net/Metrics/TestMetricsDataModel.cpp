@@ -30,7 +30,10 @@ namespace
     using AsynGyanis::Net::OtlpHistogramSample;
     using AsynGyanis::Net::OtlpMetricsBatch;
 
-    /// 一条出口样本用的快照：分格刻意各不相等，前缀和与原始值一眼能分开
+    /**
+     * @brief 造一份出口统计快照：各状态类计数与延迟分格刻意取值不同，便于把前缀和与原始值分开断言
+     * @return 填好类计数、延迟分桶、总延迟与状态码明细的 HttpServerStats
+     */
     HttpServerStats makeHistogramStats()
     {
         HttpServerStats stats;

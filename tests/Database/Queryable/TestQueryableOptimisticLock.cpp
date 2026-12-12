@@ -38,7 +38,11 @@ namespace
 {
     using AsynGyanis::Database::Queryable::Column;
 
-    /// 带版本列的表：乐观锁的常规形状（id 主键 + 业务列 + version）
+    /**
+     * @brief 带版本列的表：乐观锁的常规形状（id 主键 + 业务列 + version）
+     * @details 版本列必须同时出现在 kColumns 里且是整数列，生成的 UPDATE 才会带上 WHERE version = ? 并自增；
+     *          其余几张负例表都以它为参照——它们各自少一个前提，用来确认前置校验确实拦得住
+     */
     struct LockedAccount
     {
         std::int64_t id;
@@ -46,21 +50,33 @@ namespace
         std::int64_t version;
     };
 
-    /// 不带版本列的表：用来钉「没声明即一切照旧」
+    /**
+     * @brief 不带版本列的表：用来钉「没声明即一切照旧」
+     * @details 没登记版本列时生成的 UPDATE 不带任何版本条件。用例要确认这不是漏写而是明确选择：
+     *          不做乐观锁时，语句与引入版本列之前逐字相同
+     */
     struct UnlockedAccount
     {
         std::int64_t id;
         std::string  name;
     };
 
-    /// 版本列与主键同列的错误声明：生成语句时该当场被拒
+    /**
+     * @brief 版本列与主键同列的错误声明：生成语句时该当场被拒
+     * @details 同一列既当 WHERE 的定位条件又当 SET 的自增目标，语义自相矛盾；拒绝发生在生成语句这一步，
+     *          不会等到执行才把行改坏
+     */
     struct SelfKeyedAccount
     {
         std::int64_t id;
         std::string  name;
     };
 
-    /// 声明了版本列却忘了把它列进 kColumns：乐观锁会静默失效，也必须当场被拒
+    /**
+     * @brief 声明了版本列却忘了把它列进 kColumns：乐观锁会静默失效，也必须当场被拒
+     * @details ORM 只认 kColumns，成员里有 version 而列表里没有，等于生成一句无版本条件的 UPDATE；
+     *          静默失效比报错危险得多——改了别人的行也不会有人发现，所以要求生成期就拒绝
+     */
     struct MissingVersionColumnAccount
     {
         std::int64_t id;
@@ -68,21 +84,33 @@ namespace
         std::int64_t version;
     };
 
-    /// 只有主键与版本列的表：更新只做版本自增加一
+    /**
+     * @brief 只有主键与版本列的表：更新只做版本自增加一
+     * @details 没有任何业务列时 SET 子句只剩 version = version + 1；用例确认空更新不会被拼成非法 SQL，
+     *          也不会退化成「无条件更新」
+     */
     struct TouchOnlyRow
     {
         std::int64_t id;
         std::int64_t version;
     };
 
-    /// 版本列声明成文本：生成 UPDATE 时必须当场拒绝
+    /**
+     * @brief 版本列声明成文本：生成 UPDATE 时必须当场拒绝
+     * @details 文本列不能参与自增加一；类型检查放在生成语句这一步，而不是把 "1" 加一的活推给数据库
+     *          并接受它静默的隐式转换
+     */
     struct TextVersionedRow
     {
         std::int64_t id;
         std::string  version;
     };
 
-    /// 版本列声明成布尔：is_integral 认它，但它不能参与自增加一
+    /**
+     * @brief 版本列声明成布尔：is_integral 认它，但它不能参与自增加一
+     * @details bool 满足整数类型判定，所以必须在类型校验里单独排除；否则 version + 1 在布尔列上
+     *          会被静默压回 true，第二次更新就再也改不动
+     */
     struct BoolVersionedRow
     {
         std::int64_t id;
@@ -95,6 +123,7 @@ namespace
 // ========================================================================
 
 template<>
+/** @brief 正例：版本列既在 kColumns 里又登记为 kVersionColumn */
 struct AsynGyanis::Database::Queryable::TableSchema<LockedAccount>
 {
     static constexpr std::string_view kTableName = "locked_accounts";
@@ -108,6 +137,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<LockedAccount>
 };
 
 template<>
+/** @brief 没登记 kVersionColumn：生成的 UPDATE 不带版本条件 */
 struct AsynGyanis::Database::Queryable::TableSchema<UnlockedAccount>
 {
     static constexpr std::string_view kTableName = "unlocked_accounts";
@@ -119,6 +149,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<UnlockedAccount>
 };
 
 template<>
+/** @brief 负例：kVersionColumn 与 kPrimaryKey 同列，生成语句时应被拒 */
 struct AsynGyanis::Database::Queryable::TableSchema<SelfKeyedAccount>
 {
     static constexpr std::string_view kTableName = "self_keyed_accounts";
@@ -131,6 +162,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<SelfKeyedAccount>
 };
 
 template<>
+/** @brief 负例：成员有 version 但没进 kColumns，生成语句时应被拒 */
 struct AsynGyanis::Database::Queryable::TableSchema<MissingVersionColumnAccount>
 {
     static constexpr std::string_view kTableName = "missing_version_accounts";
@@ -144,6 +176,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<MissingVersionColumnAccount>
 };
 
 template<>
+/** @brief 只有主键与版本列：UPDATE 的 SET 子句只剩版本自增 */
 struct AsynGyanis::Database::Queryable::TableSchema<TouchOnlyRow>
 {
     static constexpr std::string_view kTableName     = "touch_only";
@@ -153,6 +186,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<TouchOnlyRow>
 };
 
 template<>
+/** @brief 负例：版本列是文本类型，生成语句时应被拒 */
 struct AsynGyanis::Database::Queryable::TableSchema<TextVersionedRow>
 {
     static constexpr std::string_view kTableName     = "text_versioned";
@@ -162,6 +196,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<TextVersionedRow>
 };
 
 template<>
+/** @brief 负例：版本列是布尔类型，生成语句时应被拒 */
 struct AsynGyanis::Database::Queryable::TableSchema<BoolVersionedRow>
 {
     static constexpr std::string_view kTableName     = "bool_versioned";

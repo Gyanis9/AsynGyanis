@@ -1643,6 +1643,10 @@ namespace AsynGyanis::Platform
 
     /**
      * @brief 只暴露防抖判定的探针监听器：不碰真实句柄，单独量防抖表这套记账
+     * @details 防抖表（哪条路径在窗口内已被派发过）住在基类的派发路径上，而真实监听器要靠内核
+     *          事件才走到那里。本类把基类的登记与线程那一层全部空实现，只把 shouldDispatchChange
+     *          开成 touch()，于是用例可以按「监听线程的节奏」逐条问要不要派发，不受文件系统时序
+     *          与平台差异影响。代价是它不能用来验证真实监听行为——那些用例另用真监听器。
      */
     class DebounceProbeWatcher : public FileWatcher
     {
@@ -1657,24 +1661,58 @@ namespace AsynGyanis::Platform
             return shouldDispatchChange(filePath);
         }
 
+        /**
+         * @brief 空实现：探针不登记任何路径，恒报成功
+         * @details 基类在这里向平台登记路径；探针直接返回 true，让调用点以为登记成功，从而只走
+         *          shouldDispatchChange 那条判定，不产生文件系统副作用。
+         * @return 恒为 true
+         */
         bool addWatch(const std::string_view, const bool) override
         {
             return true;
         }
+        /**
+         * @brief 空实现：探针没有登记过路径，注销恒报成功
+         * @details 与基类的差别只在「什么都不做」：没有内核登记要撤，恒返回 true 让注销调用点
+         *          拿到成功，用例不必为探针造登记。
+         * @return 恒为 true
+         */
         bool removeWatch(const std::string_view) override
         {
             return true;
         }
+        /**
+         * @brief 丢弃回调：探针不派发，判定结果由用例直接调 touch() 取
+         * @details 基类保存回调并在真实变更时调用；探针恒不触发派发，存下来也永远不会被调用，
+         *          因此不留成员、不入表，避免让人误以为它会回话。
+         */
         void setCallback(FileChangeCallback) override
         {
         }
+        /**
+         * @brief 空实现：探针不起监听线程，恒报启动成功
+         * @details 基类在这里建线程、等平台句柄就绪；探针没有线程可起，返回 true 只为让「启动
+         *          失败就中止用例」的调用点继续往下走。
+         * @return 恒为 true
+         */
         bool start() override
         {
             return true;
         }
+        /**
+         * @brief 空实现：探针没有线程要收口
+         * @details 基类要等监听线程退出并回收平台句柄；探针从未起线程，这里只保留基类接口的语义
+         *          位置，重复调用也无副作用。
+         */
         void stop() override
         {
         }
+        /**
+         * @brief 恒报未运行：探针从不启动监听
+         * @details 基类问的是监听线程是否活着；探针没有线程，恒为 false。不能改成 true——那会让
+         *          用例以为有线程在跑，进而等一次永远不会发生的派发。
+         * @return 恒为 false
+         */
         [[nodiscard]] bool isRunning() const noexcept override
         {
             return false;

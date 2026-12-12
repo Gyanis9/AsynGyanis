@@ -28,6 +28,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 一条待校验候选值
+         * @details 说明文本与字节一起列出：gtest 失败只回显下标，`description` 让输出自解释到「是哪一档边界或哪种违规形态」。
+         *          `bytes` 直接持有内容而不是 string_view——makeBytes 返回的是临时对象，存视图会悬垂
          */
         struct Utf8Candidate
         {

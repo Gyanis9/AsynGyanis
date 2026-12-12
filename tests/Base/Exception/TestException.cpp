@@ -83,6 +83,9 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 在独立函数里构造异常：调用栈用例靠它确认「捕获到的是抛出点，不是打印点」
+         * @details 故意多压一层普通函数帧：若回溯按捕获点取帧，这里返回的 Exception 就会记成调用者的
+         *          文件行号，用例据此一眼能分出两种取法的差别。
+         * @return Exception 在深层帧里构造出来的异常对象
          */
         [[nodiscard]] Exception makeExceptionFromDeepFrame()
         {

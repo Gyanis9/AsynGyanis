@@ -36,7 +36,13 @@ namespace AsynGyanis::Net
     {
         using AsynGyanis::Net::TestSupport::makeBytesFromHex;
 
-        /// 夹具 SSL 上下文的持有者：作用域结束即释放，避免用例中途抛异常时漏掉
+        /**
+         * @brief 夹具 SSL 上下文的持有者：作用域结束即释放，避免用例中途抛异常时漏掉
+         * @details 用例的上下文只在一次握手期间活着，所以既不做引用计数也不共享：谁建谁释放。
+         *          禁掉拷贝正是为了让「两个持有者各自 free 同一份 SSL_CTX」不可能发生，代价是
+         *          静态工厂只能把持有者移动交回调用方。建失败时内部指针为 nullptr，由取用方
+         *          自行判空，本类不做断言。
+         */
         class FixtureContext
         {
         public:
@@ -44,11 +50,17 @@ namespace AsynGyanis::Net
             FixtureContext(const FixtureContext &)            = delete;
             FixtureContext &operator=(const FixtureContext &) = delete;
 
-            /// 允许把建好的上下文交回调用方：删掉拷贝之后没有移动构造就 return 不出来
+            /**
+             * @brief 允许把建好的上下文交回调用方：删掉拷贝之后没有移动构造就 return 不出来
+             * @param other 交出所有权的持有者，接管后其内部指针被置空
+             */
             FixtureContext(FixtureContext &&other) noexcept : m_context(other.m_context)
             {
                 other.m_context = nullptr;
             }
+            /**
+             * @brief 释放持有的 SSL 上下文；指针为 nullptr（工厂失败）时什么都不做
+             */
             ~FixtureContext()
             {
                 if (m_context != nullptr)
@@ -57,7 +69,10 @@ namespace AsynGyanis::Net
                 }
             }
 
-            /// 建一个客户端用的上下文：夹具证书是自签的，关掉校验才能握上手
+            /**
+             * @brief 建一个客户端用的上下文：夹具证书是自签的，关掉校验才能握上手
+             * @return 持有新上下文的夹具对象；OpenSSL 分配失败时内部指针为 nullptr
+             */
             [[nodiscard]] static FixtureContext client()
             {
                 FixtureContext holder;
@@ -67,7 +82,10 @@ namespace AsynGyanis::Net
                 return holder;
             }
 
-            /// 建一个服务端用的上下文，装上仓库内的自签证书与私钥
+            /**
+             * @brief 建一个服务端用的上下文，装上仓库内的自签证书与私钥
+             * @return 持有新上下文的夹具对象；证书或私钥装载失败时已释放上下文并置 nullptr
+             */
             [[nodiscard]] static FixtureContext server()
             {
                 FixtureContext holder;
@@ -111,6 +129,10 @@ namespace AsynGyanis::Net
                 return holder;
             }
 
+            /**
+             * @brief 取底层 OpenSSL 上下文，交给 TLS 层直接用
+             * @return 持有的 SSL_CTX*，工厂失败时是 nullptr
+             */
             [[nodiscard]] SSL_CTX *get() const noexcept
             {
                 return m_context;

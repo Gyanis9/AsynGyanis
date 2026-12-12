@@ -41,6 +41,8 @@ namespace
 
     /**
      * @brief 测试用 User 结构体
+     * @details 三列覆盖整型与文本、且主键是自增整数，用来验证「库生成主键」这条路径；
+     *          表结构注册在下方 TableSchema<User> 里，列顺序与本结构体字段顺序一致。
      */
     struct User
     {
@@ -51,6 +53,8 @@ namespace
 
     /**
      * @brief 测试用 Product 结构体
+     * @details 比 User 多一列 double 与一列驼峰转下划线命名的 categoryId，用来验证标量映射
+     *          与「成员名 categoryId ↔ 列名 category_id」的改名规则。
      */
     struct Product
     {
@@ -62,6 +66,8 @@ namespace
 
     /**
      * @brief 测试用 Order 结构体（自定义主键）
+     * @details 主键列名与成员名都刻意不用 id，用来证明主键取自 TableSchema::kPrimaryKey
+     *          而不是默认约定；三列仍全是标量，便于逐列比对回读值。
      */
     struct Order
     {

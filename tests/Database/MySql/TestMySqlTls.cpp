@@ -55,7 +55,12 @@ namespace AsynGyanis::Database
             return true;
         }
 
-        /// 从环境装载一份连接配置；不选默认库（本用例只读会话状态，不碰任何库表）
+        /**
+         * @brief 从环境装载一份连接配置；不选默认库（本用例只读会话状态，不碰任何库表）
+         * @details 各项都给了回落值，只有密码读不到就为空——是否该跳过由 canRunAgainstRealServer() 先判，
+         *          这里不重复做取舍
+         * @return ConnectionConfig 填好的配置
+         */
         [[nodiscard]] ConnectionConfig connectionConfigFromEnvironment()
         {
             ConnectionConfig configuration = ConnectionConfig::mySqlDefault();
@@ -67,7 +72,11 @@ namespace AsynGyanis::Database
             return configuration;
         }
 
-        /// 连上并按 `SHOW SESSION STATUS` 读本会话的 Ssl_cipher（连不上时交回空 + 原因）
+        /**
+         * @brief 连上并按 `SHOW SESSION STATUS` 读本会话的 Ssl_cipher（连不上时交回空 + 原因）
+         * @details isConnected 与 failureReason 互斥：没连上一定有原因，连上了原因就留空；sslCipher 为空
+         *          表示服务端回了空串（明文连接），与「根本没连上」靠 isConnected 区分开
+         */
         struct LinkEncryptionProbe
         {
             bool        isConnected{false};
@@ -75,6 +84,12 @@ namespace AsynGyanis::Database
             std::string failureReason;
         };
 
+        /**
+         * @brief 建立一条连接并读回它自己的 Ssl_cipher
+         * @details 读的是会话状态而不是服务端全局配置：加密是逐连接协商的，全局变量无法回答「这条连接加密了没有」
+         * @param configuration 连接配置
+         * @return LinkEncryptionProbe 连接结果 + 会话里的加密套件（连不上或读不出时带原因）
+         */
         [[nodiscard]] LinkEncryptionProbe probeLinkEncryption(const ConnectionConfig &configuration)
         {
             LinkEncryptionProbe probe;

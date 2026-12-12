@@ -71,6 +71,7 @@ namespace AsynGyanis::Net
                 writeBytes(m_baseDirectory / "sub" / "inner.txt", "inner");
             }
 
+            /// 递归删掉整棵临时目录；走 error_code 版本，析构里不抛异常
             ~TemporaryListingTree()
             {
                 std::error_code error;

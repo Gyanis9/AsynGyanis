@@ -51,6 +51,8 @@ namespace
 {
     /**
      * @brief 异步查询用例的结构体：覆盖整型主键、文本与可空文本
+     * @details 表名特意取 "async accounts"（含空格）：同一套标识符引用规则要能同时喂给同步与异步两条路径，
+     *          查询拼错引号时这条用例先红。note 可空，用来覆盖 NULL 在异步结果里的回填。
      */
     struct AsyncAccountRow
     {
@@ -61,6 +63,8 @@ namespace
 
     /**
      * @brief 表里不存在的结构体：用于制造「SQL 执行失败」这条异常路径
+     * @details 它的表名指向一张从不创建的表，因此异步入口必然在服务端报错，用来验「错误能跨线程回到 await 点」。
+     *          只有一列，避免失败信息里混入其它列名干扰断言。
      */
     struct AsyncMissingTableRow
     {
@@ -69,6 +73,8 @@ namespace
 
     /**
      * @brief 自增主键行：id 由数据库生成，钉「异步插入取回生成标识」那条入口
+     * @details 映射里置 kIsAutoIncrementPrimaryKey，插入时 id 必须留空由库填；取回值写回同一成员，
+     *          因此断言直接看结构体上的 id 而不必再查一次。
      */
     struct AsyncTicketRow
     {
@@ -76,7 +82,11 @@ namespace
         std::string  title = ""; ///< 标题列
     };
 
-    /// 乐观锁的行：版本列声明进 TableSchema 之后，updateAsync 的 WHERE 也会带上它
+    /**
+     * @brief 乐观锁的行：版本列声明进 TableSchema 之后，updateAsync 的 WHERE 也会带上它
+     * @details 版本不匹配时受影响行数为 0 而不是抛错，用例靠这个数字区分「更新成功」与「被别人抢先改过」；
+     *          成功更新后版本加一由服务端完成，测试不自己改它。
+     */
     struct AsyncVersionedRow
     {
         std::int64_t id      = 0;  ///< 主键
@@ -86,6 +96,10 @@ namespace
 
 } // namespace
 
+/**
+ * @brief AsyncAccountRow 的表映射：表名 async accounts（含空格，顺带验标识符引用）
+ * @details 表名故意带空格，异步路径若没沿用同一套引号规则，这里先红。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsyncAccountRow>
 {
@@ -99,6 +113,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AsyncAccountRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief AsyncMissingTableRow 的表映射：表名指向一张从不创建的表，专门制造 SQL 失败
+ * @details 唯一用途是让异步入口在服务端报错，验证错误能跨线程回到 await 点。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsyncMissingTableRow>
 {
@@ -109,6 +127,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AsyncMissingTableRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief AsyncVersionedRow 的表映射：额外声明 kVersionColumn，updateAsync 据此加乐观锁条件
+ * @details 版本不匹配时受影响行数为 0 而不抛错，用例靠这个数字区分「更新成功」与「已被抢先改过」。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsyncVersionedRow>
 {
@@ -122,6 +144,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AsyncVersionedRow>
     static constexpr std::string_view kVersionColumn = "version";
 };
 
+/**
+ * @brief AsyncTicketRow 的表映射：置 kIsAutoIncrementPrimaryKey，插入后由库回填 id
+ * @details id 插入前必须留空，取回的生成值写回同一成员，断言直接看结构体而不必再查一次。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsyncTicketRow>
 {

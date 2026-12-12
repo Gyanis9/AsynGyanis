@@ -181,6 +181,7 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 立即记录事件的桩 Sink，可选按事件耗时模拟慢速下游
+         * @details 构造时可注入共享记录与单条事件的模拟耗时；write() 先按需睡眠再持锁追加，flush() 只累加计数。用例据此统计后台线程实际转发了多少条、刷新被调了几次。
          */
         class RecordingSink final : public LogSink
         {
@@ -198,6 +199,7 @@ namespace AsynGyanis::Base
              * @brief 记录到达的事件
              * @details 重写 LogSink::write()：先按需休眠模拟慢速 IO，再持锁追加记录，
              *          用于统计后台线程实际转发的条数。
+             * @param event 到达的事件：先按需睡眠模拟慢速 IO，再追加进共享记录
              */
             void write(const LogEvent &event) override
             {
@@ -233,6 +235,7 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 每次 write 都抛出的桩 Sink，用于制造「worker 落地失败」的场景
+         * @details 滚动时反复打不开文件走的就是这条抛出路径：异步包装必须把这一条当作「没能落地」处理，而不是让 worker 线程跟着倒下。
          */
         class ThrowingSink final : public LogSink
         {
@@ -241,6 +244,7 @@ namespace AsynGyanis::Base
              * @brief 抛出异常，模拟下游写入失败
              * @details 重写 LogSink::write()：滚动时反复打不开文件走的就是这条抛出路径，异步包装
              *          必须把这一条当作「没能落地」处理，而不是让 worker 线程跟着倒下。
+             *          参数未命名：本桩不看事件内容，一律丢弃。
              */
             void write(const LogEvent &) override
             {
@@ -257,6 +261,7 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 首条事件会阻塞在 write() 内的桩 Sink，用于制造「队列被填满」的场景
+         * @details write() 累加进入计数后等放行条件，被放行才真正记录：这样能在测试期间稳定占住后台线程、让队列保持满状态，用例才量得到溢出策略。
          */
         class BlockingRecordingSink final : public LogSink
         {
@@ -272,6 +277,7 @@ namespace AsynGyanis::Base
              * @brief 阻塞直到 release() 后记录事件
              * @details 重写 LogSink::write()：累加进入计数后等待放行条件，被放行后像普通桩一样记录，
              *          从而在测试期间稳定地占住后台线程、让队列保持满状态。
+             * @param event 到达的事件：等放行条件满足后再追加进共享记录
              */
             void write(const LogEvent &event) override
             {
@@ -314,7 +320,7 @@ namespace AsynGyanis::Base
         /**
          * @brief 刷新会占住一段时限的桩 Sink：write 立即返回，只有 flush 慢
          * @details 用来把「下游刷新正在跑」造成为一个可观测、确定会过去的窗口，
-         *          从而单测上游在这段窗口里还能不能写进队列
+         * 从而单测上游在这段窗口里还能不能写进队列
          */
         class SlowFlushSink final : public LogSink
         {
@@ -332,6 +338,7 @@ namespace AsynGyanis::Base
             /**
              * @brief 立即记录事件
              * @details 重写 LogSink::write()：刻意不占时间，本用例要量的只有刷新那一段。
+             * @param event 到达的事件：直接追加，不额外占时间
              */
             void write(const LogEvent &event) override
             {
@@ -410,6 +417,7 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 使用「下游被卡住」的桩 Sink 组装 AsyncSink 的夹具
+         * @details SetUp 备好共享记录，startAsyncSink 装配一个下游会阻塞的 AsyncSink；TearDown 先放行下游再销毁被测对象，否则后台线程 join 会一直卡着。
          */
         class AsyncSinkWithBlockedDownstream : public ::testing::Test
         {
@@ -1129,17 +1137,24 @@ namespace AsynGyanis::Base
         /**
          * @brief 每条固定睡 200 微秒的下游：把「队列里排着多少条」折算成看得见的毫秒
          * @details 有意不带 flush() 的转发目标——本用例要证的只有队列侧的账，
-         *          下游刷新是另一条用例的事。
+         * 下游刷新是另一条用例的事。
          */
         class DelayedDownstream final : public LogSink
         {
         public:
+            /**
+             * @brief 记一条进入、睡 200 微秒再返回
+             * @param event 到达的事件：只计数，内容不保留
+             */
             void write(const LogEvent &event) override
             {
                 static_cast<void>(event);
                 enteredCount.fetch_add(1, std::memory_order_relaxed);
                 std::this_thread::sleep_for(std::chrono::microseconds{200});
             }
+            /**
+             * @brief 空实现：本用例只算队列侧的账，下游刷新不在范围内
+             */
             void flush() override
             {
             }

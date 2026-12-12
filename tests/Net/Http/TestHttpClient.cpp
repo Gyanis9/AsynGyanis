@@ -89,6 +89,11 @@ namespace AsynGyanis::Net
             loop.stop();
         }
 
+        /**
+         * @brief 一次 send() 的读数：成功正文与失败原因分别落在两个串里
+         * @details 两者互斥——成功时 reason 为空，失败时 body 为空。协程帧按引用把这两个串带进协程里写
+         *           （惰性帧记的是调用点地址），runSend 返回后由调用方按需断言其中一支
+         */
         struct SendOutcome
         {
             std::string body;
@@ -122,6 +127,11 @@ namespace AsynGyanis::Net
             MalformedResponsePeer(const MalformedResponsePeer &)            = delete;
             MalformedResponsePeer &operator=(const MalformedResponsePeer &) = delete;
 
+            /**
+             * @brief 收摊：停工作线程并等它退出
+             * @details 线程里的轮询都带 50 毫秒超时，因此 join 不会挂在 accept/select 上；停止标志是原子的，
+             *           析构里不许抛，所以这里只做 join
+             */
             ~MalformedResponsePeer()
             {
                 stop();
@@ -258,6 +268,11 @@ namespace AsynGyanis::Net
             SilentPeer(const SilentPeer &)            = delete;
             SilentPeer &operator=(const SilentPeer &) = delete;
 
+            /**
+             * @brief 收摊：停静默线程并等它退出
+             * @details 与假对端同一套收摊方式：停止标志加轮询超时，join 不会挂住；被按住的客户端请求随循环
+             *           一起收口，析构只负责把线程收干净
+             */
             ~SilentPeer()
             {
                 stop();
@@ -363,7 +378,12 @@ namespace AsynGyanis::Net
             std::atomic<std::uint16_t> m_port{0};           ///< 实际监听端口，0 表示还没起来
         };
 
-        /// 半开探测名额用例的读数
+        /**
+         * @brief 半开探测名额用例的读数
+         * @details 三项合起来才判得出「名额有没有被白占」：routeEntered 证明第一条请求真的占住在途名额、
+         *           secondRejected 证明第二条被并发闸挡在探测之前、nextProbeAllowed 才是被测的那一问——只看前两项
+         *           时，先向熔断器占名额再排队的旧实现也同样是绿的
+         */
         struct HalfOpenProbeOutcome
         {
             bool routeEntered{false};     ///< 第一条请求确实进了被按住的路由
@@ -1349,6 +1369,11 @@ namespace AsynGyanis::Net
                     released.wait();
                     return std::vector<Core::InetAddress>{};
                 });
+        /**
+         * @brief 作用域守卫：离开用例时把注入的阻塞 lookup 撤掉
+         * @details 注入的查找函数是进程级状态：用例中途放行解析线程之后，真正把全局钩子还原的是这个守卫，
+         *           漏撤会让后续用例的解析也走这条阻塞实现。析构里不许抛，故只做还原
+         */
         struct LookupReset
         {
             ~LookupReset()
@@ -1452,6 +1477,11 @@ namespace AsynGyanis::Net
                     released.wait();
                     return std::vector<Core::InetAddress>{};
                 });
+        /**
+         * @brief 作用域守卫：离开用例时把注入的阻塞 lookup 撤掉
+         * @details 这条用例在解析阶段取消，解析线程要等 release 才结束；守卫保证即便断言提前返回，进程级的
+         *           注入查找也一定被还原，不会污染后续用例
+         */
         struct LookupReset
         {
             ~LookupReset()
@@ -2361,7 +2391,11 @@ namespace AsynGyanis::Net
     }
     namespace
     {
-        /// 服务端一侧逐跳记下的事实：请求目标、方法是不是 GET、有没有带凭据与 Cookie、正文多长
+        /**
+         * @brief 服务端一侧逐跳记下的事实：请求目标、方法是不是 GET、有没有带凭据与 Cookie、正文多长
+         * @details 一条重定向链的每一跳各记一份，断言按跳序比三件事：目标有没有被解析成绝对地址、跨源之后
+         *           凭据与 Cookie 有没有被丢掉、转过 GET 之后正文有没有被重新带上
+         */
         struct RedirectHop
         {
             std::string target;
@@ -2372,10 +2406,19 @@ namespace AsynGyanis::Net
             std::size_t bodyLength{0};
         };
 
-        /// 多条用例的处理器与断言在两条线程上读写同一张台账，所以按锁过
+        /**
+         * @brief 多条用例的处理器与断言在两条线程上读写同一张台账，所以按锁过
+         * @details 处理器跑在服务端循环线程上、断言跑在测试线程上：没有这把锁，快照会读到正在被 push_back
+         *           改写的 vector。record 与 snapshot 各自整段持锁，因此 snapshot 拿到的是某一时刻的完整副本，
+         *           不是活引用
+         */
         class RedirectLedger
         {
         public:
+            /**
+             * @brief 记下一跳的事实
+             * @param hop 服务端那一侧观测到的请求形状（按值收进台账）
+             */
             void record(RedirectHop hop)
             {
                 const std::lock_guard guard(m_mutex);
@@ -2392,7 +2435,11 @@ namespace AsynGyanis::Net
             std::vector<RedirectHop> m_hops;
         };
 
-        /// 一次跟随的读数：状态码（0 是没拿到响应）、正文、失败原因
+        /**
+         * @brief 一次跟随的读数：状态码（0 是没拿到响应）、正文、失败原因
+         * @details 成功与失败各写其中一路，因此 status 为 0 时只能读 reason；正文只在拿到响应那一支才填，
+         *           断言据此区分「没跟到终点」与「跟到了但内容不对」
+         */
         struct RedirectOutcome
         {
             int         status{0};

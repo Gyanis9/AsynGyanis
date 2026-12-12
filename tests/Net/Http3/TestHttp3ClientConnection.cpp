@@ -194,6 +194,11 @@ namespace AsynGyanis::Net
                 static_cast<void>(waitForCondition([this] { return m_server->listeningPort() != 0U; }, kWaitTimeout));
             }
 
+            /**
+             * @brief 收口这台服务端：先停服务端、再停循环，最后 join 循环线程
+             * @details 顺序不能换：服务端 stop() 要发在循环还活着的时候，join 留到最后。线程若已经 join 过，
+             *         joinable() 为假，跳过即可——析构里不能再抛
+             */
             ~RunningHttp3Server()
             {
                 m_server->stop();
@@ -259,7 +264,11 @@ namespace AsynGyanis::Net
                 return *m_peerFingerprint;
             }
 
-            /// /whoami 最近一次记录到的证书链校验结论
+            /**
+             * @brief /whoami 最近一次记录到的证书链校验结论
+             * @return bool 对端身份是否通过校验（/whoami 还没被访问过时为 false）
+             * @details 由循环线程 release 写、测试线程 acquire 读：判据在收口之后的测试线程上看这份快照
+             */
             [[nodiscard]] bool peerVerified() const noexcept
             {
                 return m_peerVerified->load(std::memory_order_acquire);
@@ -277,7 +286,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 在客户端自己的循环线程上跑完「握手 → 起 h3 → 提一条请求」
-         */
+             * @details 整趟「握手 → 起 h3 → 提请求（含可选哨兵与后续请求）」都跑在它自己的循环线程上：
+             *         连接对象不跨线程访问，测试线程只在收口之后读结论。构造里就把协程排好，测试线程不参与调度，
+             *         结论的有效性一律由 awaitFinished 保证
+             */
         class Http3RequestAttempt
         {
         public:
@@ -310,6 +322,11 @@ namespace AsynGyanis::Net
                 m_loopThread = std::thread([this] { m_loop.run(); });
             }
 
+            /**
+             * @brief 收掉这次尝试：停循环再 join
+             * @details 请求协程与哨兵协程都挂在循环上，循环一停就不再被驱动；协程帧随可选任务成员一起析构，
+             *         销毁发生在循环线程退出之后，因此不会撞上正在跑的回调
+             */
             ~Http3RequestAttempt()
             {
                 m_loop.stop();
@@ -328,17 +345,30 @@ namespace AsynGyanis::Net
                 return waitForCondition([this] { return m_isFinished.load(std::memory_order_acquire); }, timeout);
             }
 
+            /**
+             * @brief 那一趟请求的结论：状态码、响应头、正文与失败原因
+             * @return const Http3ClientResponse& 协程里落下的那一份结论
+             * @details 走「按进展判停」那一支时正文未必进这里（逐批落在 batches 上），正文一律读 body()
+             */
             [[nodiscard]] const Http3ClientResponse &response() const noexcept
             {
                 return m_response;
             }
 
+            /**
+             * @brief h3 层有没有在本条连接上起好（三条本端单向流开出来了没有）
+             * @return bool true 表示 h3 层已就绪；握手成而 h3 起不来时为 false，原因在 response() 里
+             */
             [[nodiscard]] bool isStarted() const noexcept
             {
                 return m_isStarted;
             }
 
-            /// 请求协程是否已经走到提交那一刻（取消要打在途请求上，不是打握手）
+            /**
+             * @brief 请求协程是否已走到提交那一刻
+             * @return bool true 表示请求已在途（取消要打在途请求上，不是打握手）
+             * @details 测试线程靠它等一个窗口再调 cancel()：早于这个点取消，掐掉的是握手
+             */
             [[nodiscard]] bool isRequestBegun() const noexcept
             {
                 return m_isRequestBegun.load(std::memory_order_acquire);
@@ -350,7 +380,11 @@ namespace AsynGyanis::Net
                 static_cast<void>(m_cancelSource.request_stop());
             }
 
-            /// 取消之后在**同一条连接**上再提的那条请求（只有 followUpAfterCancel 为真时有意义）
+            /**
+             * @brief 取消之后在同一条连接上再提的那条请求
+             * @return const Http3ClientResponse& 那条后续请求的结论
+             * @details 只有 followUpAfterCancel 为真时才有意义：它证明收口打在一条流上，连接本身还能接着用
+             */
             [[nodiscard]] const Http3ClientResponse &followUpResponse() const noexcept
             {
                 return m_followUpResponse;
@@ -538,6 +572,10 @@ namespace AsynGyanis::Net
                 m_loopThread = std::thread([this] { m_loop.run(); });
             }
 
+            /**
+             * @brief 收掉这次往返：停循环再 join
+             * @details 池与链路都只在循环线程上访问，join 之后测试线程才能安全读那些结论
+             */
             ~PoolRoundTrip()
             {
                 m_loop.stop();
@@ -555,14 +593,26 @@ namespace AsynGyanis::Net
                 return waitForCondition([this] { return m_isFinished.load(std::memory_order_acquire); }, timeout);
             }
 
+            /**
+             * @brief 链路有没有握上手并起好 h3 层
+             * @return bool 建链失败时为 false，后面的各条判据都以它为前提
+             */
             [[nodiscard]] bool isConnected() const noexcept
             {
                 return m_isConnected;
             }
+            /**
+             * @brief 从池里取回来的还是当初放进去的那一条
+             * @return bool 按身份比：true 表示复用，false 表示池又新建了一条
+             */
             [[nodiscard]] bool isReusedSameLink() const noexcept
             {
                 return m_isReusedSameLink;
             }
+            /**
+             * @brief 链路关掉之后再取用是否拿空
+             * @return bool true 表示池已把废链抹掉（QPACK 动态表与拥塞状态都随连接作废，留着只会交出废链）
+             */
             [[nodiscard]] bool isAcquireAfterCloseNull() const noexcept
             {
                 return m_isAcquireAfterCloseNull;
@@ -579,6 +629,10 @@ namespace AsynGyanis::Net
             {
                 return m_inFlightAfterRequest;
             }
+            /**
+             * @brief 给同一端点再塞第二条链路之后，取用拿到的仍是第一条
+             * @return bool 只数条数分不出「覆盖」与「保留第一条」（两种都剩一条），因此这里比的是身份
+             */
             [[nodiscard]] bool isFirstLinkAfterSecondAdopt() const noexcept
             {
                 return m_isFirstLinkAfterSecondAdopt;
@@ -587,6 +641,10 @@ namespace AsynGyanis::Net
             {
                 return m_linkCountAfterEvict;
             }
+            /**
+             * @brief 关掉之后没人再取的那条死链，此刻是否仍留在表上
+             * @return bool 前提判据，应为 true——扫表清死链发生在新链进池那一步，不是关掉那一刻
+             */
             [[nodiscard]] bool isDeadLinkStillCached() const noexcept
             {
                 return m_isDeadLinkStillCached;
@@ -595,6 +653,10 @@ namespace AsynGyanis::Net
             {
                 return m_linkCountAfterPruneOnAdopt;
             }
+            /**
+             * @brief 经链路提的那条请求的结论
+             * @return const Http3ClientResponse& 状态码、正文与失败原因
+             */
             [[nodiscard]] const Http3ClientResponse &response() const noexcept
             {
                 return m_response;
@@ -703,6 +765,10 @@ namespace AsynGyanis::Net
                 m_loopThread = std::thread([this] { m_loop.run(); });
             }
 
+            /**
+             * @brief 收掉这次尝试：停循环再 join
+             * @details 两条请求都由循环线程驱动，join 之后 first() 与 second() 才成为稳定的结论
+             */
             ~TwoRequestAttempt()
             {
                 m_loop.stop();
@@ -720,14 +786,26 @@ namespace AsynGyanis::Net
                 return waitForCondition([this] { return m_isFinished.load(std::memory_order_acquire); }, timeout);
             }
 
+            /**
+             * @brief 链路有没有握上手
+             * @return bool false 时两条请求的结论都是空的
+             */
             [[nodiscard]] bool isLinkConnected() const noexcept
             {
                 return m_isConnected;
             }
+            /**
+             * @brief 第一条请求的结论
+             * @return const Http3ClientResponse& 应当正常应答（200 与夹具正文）
+             */
             [[nodiscard]] const Http3ClientResponse &first() const noexcept
             {
                 return m_first;
             }
+            /**
+             * @brief 第二条请求的结论
+             * @return const Http3ClientResponse& 应当落在「本端已不再受理」那一侧，而不是把连接判死
+             */
             [[nodiscard]] const Http3ClientResponse &second() const noexcept
             {
                 return m_second;
@@ -776,6 +854,10 @@ namespace AsynGyanis::Net
                 m_loopThread = std::thread([this] { m_loop.run(); });
             }
 
+            /**
+             * @brief 收掉这次尝试：停循环再 join
+             * @details 越界那一条与后续那条都在循环线程上跑完，join 之后两条结论才可读
+             */
             ~BodyCapAttempt()
             {
                 m_loop.stop();
@@ -793,18 +875,34 @@ namespace AsynGyanis::Net
                 return waitForCondition([this] { return m_isFinished.load(std::memory_order_acquire); }, timeout);
             }
 
+            /**
+             * @brief 链路有没有握上手并起好 h3 层
+             * @return bool false 时下面三条结论都无意义
+             */
             [[nodiscard]] bool isConnected() const noexcept
             {
                 return m_isConnected;
             }
+            /**
+             * @brief 越界那条请求的结论（正文超过本端给单条流宣告的接收能力）
+             * @return const Http3ClientResponse& 应当是这一条流被结掉，而不是拿到完整正文
+             */
             [[nodiscard]] const Http3ClientResponse &oversize() const noexcept
             {
                 return m_oversize;
             }
+            /**
+             * @brief 越界之后在同一连接上再提的那条普通请求
+             * @return const Http3ClientResponse& 应为 200：越界只该结掉一条流，连接要留给别的请求用
+             */
             [[nodiscard]] const Http3ClientResponse &following() const noexcept
             {
                 return m_following;
             }
+            /**
+             * @brief 越界之后链路自报的健康状态
+             * @return bool true 表示连接还能接着用（池正是读它决定要不要留下这条链）
+             */
             [[nodiscard]] bool isLinkHealthyAfterOverflow() const noexcept
             {
                 return m_isHealthyAfterOverflow;
@@ -858,6 +956,10 @@ namespace AsynGyanis::Net
                 m_loopThread = std::thread([this] { m_loop.run(); });
             }
 
+            /**
+             * @brief 收掉这次尝试：停循环再 join
+             * @details 名额压到一条这件事在构造里就定死了配置，两条请求跑完 join 之后结论才可读
+             */
             ~StreamCapAttempt()
             {
                 m_loop.stop();
@@ -875,18 +977,34 @@ namespace AsynGyanis::Net
                 return waitForCondition([this] { return m_isFinished.load(std::memory_order_acquire); }, timeout);
             }
 
+            /**
+             * @brief 链路有没有握上手并起好 h3 层
+             * @return bool false 时两条请求与健康结论都无意义
+             */
             [[nodiscard]] bool isConnected() const noexcept
             {
                 return m_isConnected;
             }
+            /**
+             * @brief 名额未用尽那条请求的结论
+             * @return const Http3ClientResponse& 应为 200
+             */
             [[nodiscard]] const Http3ClientResponse &first() const noexcept
             {
                 return m_first;
             }
+            /**
+             * @brief 名额用尽之后那条请求的结论
+             * @return const Http3ClientResponse& 应当被本端直接拒掉（没有合法的新流号可提，RFC 9000 §2.1）
+             */
             [[nodiscard]] const Http3ClientResponse &second() const noexcept
             {
                 return m_second;
             }
+            /**
+             * @brief 名额用尽之后 isHealthy() 的说法
+             * @return bool 必须为 false——只看连接层还活着，就会把一条只会回「换一条连接」的链路一直留在池里
+             */
             [[nodiscard]] bool isHealthyAfterStreamExhaustion() const noexcept
             {
                 return m_isHealthyAfterExhaustion;
@@ -945,6 +1063,10 @@ namespace AsynGyanis::Net
                 m_loopThread = std::thread([this] { m_loop.run(); });
             }
 
+            /**
+             * @brief 收掉这次尝试：停循环再 join
+             * @details 哨兵协程随对象一起收：循环停了它只是不再被驱动，析构不需要额外等待
+             */
             ~Http3DeliveryAttempt()
             {
                 m_loop.stop();
@@ -981,14 +1103,26 @@ namespace AsynGyanis::Net
             {
                 return m_lastBatchFlags;
             }
+            /**
+             * @brief 大正文那条请求的结论
+             * @return const Http3ClientResponse& 正文另读 body()，这一份里只带状态码与失败原因
+             */
             [[nodiscard]] const Http3ClientResponse &first() const noexcept
             {
                 return m_first;
             }
+            /**
+             * @brief 收口之后在同一链路上再提的那条普通请求
+             * @return const Http3ClientResponse& 应为 200：h3 的正文是分流的，结掉一条流不该伤到连接
+             */
             [[nodiscard]] const Http3ClientResponse &followUp() const noexcept
             {
                 return m_followUp;
             }
+            /**
+             * @brief 那一趟跑完之后链路自报的健康状态
+             * @return bool true 表示连接还可用（池据此决定这条要不要留在待命表里）
+             */
             [[nodiscard]] bool isLinkHealthyAfterRun() const noexcept
             {
                 return m_isHealthyAfterRun;
@@ -997,7 +1131,10 @@ namespace AsynGyanis::Net
             {
                 return m_inFlightAfterFollowUp;
             }
-            /// 跑到了哪一步：整趟挂住时用它指认哪一问没回来。原子量，因为挂住时循环线程还在写它
+            /**
+             * @brief 跑到了哪一步：整趟挂住时用它指认是哪一问没回来
+             * @return const char* 指向字符串字面量，不持有内存（原子量，因为挂住时循环线程还在写它）
+             */
             [[nodiscard]] const char *stage() const noexcept
             {
                 return m_stage.load(std::memory_order_acquire);

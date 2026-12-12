@@ -378,7 +378,11 @@ namespace AsynGyanis::Net
             return fixture;
         }
 
-        /// 一次「大正文与第二条请求重叠」的测量结果：两条各自的耗时与完整响应
+        /**
+         * @brief 一次「大正文与第二条请求重叠」的测量结果：两条各自的耗时与完整响应
+         * @details 耗时与响应一起带出来，用例才能同时判「快慢」与「内容没坏」——只留耗时的话，
+         *          中间件若把正文压坏了也照样「很快」
+         */
         struct LoopOverlapMeasurement
         {
             long long                     secondElapsedMilliseconds{0}; ///< 第二条从发出到读完的耗时

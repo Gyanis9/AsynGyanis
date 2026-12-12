@@ -36,7 +36,12 @@ namespace
     using AsynGyanis::Net::QpackErrorKind;
     using AsynGyanis::Net::QpackHeaderField;
 
-    /// 假传输层：记录三件事——开出过哪些流、每条流写过什么字节、归还过多少额度
+    /**
+     * @brief 假传输层：记录三件事——开出过哪些流、每条流写过什么字节、归还过多少额度
+     * @details 它是协议层唯一的外部依赖，所以把「流出去的东西」全部摊成可断言的字段：
+     *          开流号按 RFC 9000 §2.1 以 3 (mod 4) 递增，写出的字节按流累计，额度归还单独记；
+     *          用例因此能分别钉住「发了」「发够了」「额度收回了」三件事，而不必解析日志。
+     */
     class FakeTransport
     {
     public:
@@ -123,9 +128,18 @@ namespace
         std::int64_t nextUnidirectionalStreamId{3};
     };
 
-    /// 会话侧收到的事件流水：只记「哪条流上发生了什么」，字段内容原样存下来供断言
+    /**
+     * @brief 会话侧收到的事件流水：只记「哪条流上发生了什么」，字段内容原样存下来供断言
+     * @details 回调是协议层唯一的上行通道，这里把它摊成按事件种类分列的容器：
+     *          头段、尾段、正文、请求结束、关流、复位各占一列，用例按列断言即可。
+     */
     struct EventLog
     {
+        /**
+         * @brief 一个头部字段的快照：值保持原样，另带「来自头段还是尾段」的标记
+         * @details isTrailers 决定会话把这条落进头段档还是尾段档，标记必须与字段一起存下来；
+         *          靠到达顺序事后推断会在同一条流上先后两组头时出错。
+         */
         struct HeaderField
         {
             std::int64_t streamId{0};
@@ -1619,7 +1633,12 @@ TEST(Http3Connection, HostileByteStreamsStaySafeAndSelfConsistent)
     }
 }
 
-/// 先喂完对端 SETTINGS、请求头段与一段正文：尾段相关的三条用例都从这个前置态出发
+/**
+ * @brief 先把对端 SETTINGS、请求头段与一段正文喂进去
+ * @details 尾段相关的三条用例都从这个前置态出发：控制流上的 SETTINGS 先到，
+ *          再是请求头段与一段正文，之后才轮到被测的那一帧。
+ * @param connection 已由 makeConnection 接好假传输层的协议层实例
+ */
 void feedHeadAndBody(Http3Connection &connection)
 {
     std::string encoderBytes;

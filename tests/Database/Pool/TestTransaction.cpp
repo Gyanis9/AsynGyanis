@@ -81,6 +81,8 @@ namespace
 {
     /**
      * @brief 账目表对应的结构体
+     * @details 四列各自钉一类存储边界：id 用于制造唯一约束冲突，name 带中文与特殊字符走文本编码，
+     *          amount 带负数走浮点往返，note 可空走 NULL 的读写。事务用例断的可见性差异都落在这四列上。
      */
     struct LedgerRow
     {
@@ -105,6 +107,10 @@ namespace
 
 } // namespace
 
+/**
+ * @brief LedgerRow 的表映射：表名 ledger，主键 id，四列与结构体成员一一对应
+ * @details 事务用例的全部提交/回滚断言都对着这张表；映射里不声明版本列，因此 update 不带乐观锁条件。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<LedgerRow>
 {
@@ -170,7 +176,13 @@ namespace
          * @details 重写 SqliteConnection::resetSessionState()：去掉归还路径上的兜底回滚，其余与基类一致。
          *          刻意不转发给基类——转发一次，用例就又看不到未结束事务的后果了。
          *          交回 true 是有意为之：本用例要考的是「没人在复位事务」而不是「复位失败要丢连接」，
+        /**
+         * @brief 什么都不做，把连接带着原有会话状态交还池
+         * @details 重写 SqliteConnection::resetSessionState()：去掉归还路径上的兜底回滚，其余与基类一致。
+         *          刻意不转发给基类——转发一次，用例就又看不到未结束事务的后果了。
+         *          交回 true 是有意为之：本用例要考的是「没人在复位事务」而不是「复位失败要丢连接」，
          *          后者由池侧那条 sessionResetFails 的用例守着。
+         * @return 恒为 true，即使连接上还挂着未结束的事务
          */
         bool resetSessionState() noexcept override
         {

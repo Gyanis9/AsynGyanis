@@ -39,7 +39,13 @@ namespace AsynGyanis::Net
         /// 单轮随机流的最大长度
         constexpr std::size_t kMaximumRandomLength = 512;
 
-        /// 自带种子的线性同余发生器：固定种子保证失败可复现
+        /**
+         * @brief 自带种子的线性同余发生器：固定种子保证失败可复现
+         * @details 取 64 位 LCG（乘 6364136223846793005 加 1442695040888963407）后交出高位
+         *          32 位：高位比低位随机性好得多，用来切分报文长度不至于出现明显的长短周期。
+         *          不用 std::mt19937 是为了让「同一份种子跑出同一条字节流」这件事只依赖本文件，
+         *          不受标准库实现差异影响。
+         */
         class DeterministicRandom
         {
         public:
@@ -84,7 +90,11 @@ namespace AsynGyanis::Net
             return escaped;
         }
 
-        /// @brief 判断状态是否是三个合法取值之一（防止将来加枚举值时漏改）
+        /**
+         * @brief 判断状态是否是三个合法取值之一（防止将来加枚举值时漏改）
+         * @param status 解析器交回的状态
+         * @return true 属于 Error / NeedMore / Done 之一
+         */
         bool isKnownStatus(const ParseStatus status)
         {
             return status == ParseStatus::Error || status == ParseStatus::NeedMore || status == ParseStatus::Done;

@@ -67,7 +67,11 @@ namespace AsynGyanis::Net
         /// 请求的 :scheme 取值：h3 只跑在 TLS 上（放在静态存储期，供伪头构造引用）
         constexpr const char *kRequestScheme = "https";
 
-        /// 记下会话交给出口的一段流数据
+        /**
+         * @brief 记下会话交给出口的一段流数据
+         * @details 一次「写」就是一条记录：流号、这一趟的字节、以及这一趟有没有收尾；
+         *          用例据此把字节按原顺序回灌给对端，不必猜会话分了几趟。
+         */
         struct CapturedStreamData
         {
             std::int64_t              streamId{0};        ///< 流号
@@ -77,6 +81,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 按「服务端单向流号依次递增」给出流号的假开流口
+         * @details 每次调用推进一个步长并记下号码：会话开过哪几条流因此可断言，
+         *          也保证同一轮里不会拿到重复流号。
          */
         class FakeStreamOpener
         {
@@ -116,7 +122,11 @@ namespace AsynGyanis::Net
         class Http3ClientPeer
         {
         public:
-            /// 解出来的响应
+            /**
+             * @brief 解出来的响应：最终状态码、按到达顺序的字段，以及按字段段分组的视图
+             * @details 同一份内容存三档是故意的：statuses 留信息性响应（100/103），headerFields 留可重复头，
+             *          fieldSections 按 HEADERS 帧分段——头段与尾段的分界只有分档才看得出来。
+             */
             struct DecodedResponse
             {
                 int status{0}; ///< :status（最后一条，即最终响应）
@@ -404,14 +414,22 @@ namespace AsynGyanis::Net
                 }
             }
 
-            /// 解出来的响应
+            /**
+             * @brief 取解出来的那份响应
+             * @details 只借不拷：调用方断言完就不再持有，返回引用省掉一次整份拷贝。
+             * @return const DecodedResponse & 本端累积的响应视图
+             */
             [[nodiscard]] const DecodedResponse &response() const noexcept
             {
                 return m_response;
             }
 
         private:
-            /// 一段待交给会话的流数据：一次「写」一段
+            /**
+             * @brief 一段待交给会话的流数据：一次「写」一段
+             * @details 分趟交是为了复现真实传输层「一帧一帧到」的时序，而不是把整条流一次灌进去；
+             *          isEndStream 标在最后一趟上，会话据此判「请求已完整」。
+             */
             struct PendingWrite
             {
                 std::int64_t              streamId{0};        ///< 流号
@@ -1300,7 +1318,11 @@ namespace AsynGyanis::Net
         return peer.response();
     }
 
-    /// 一条被本端收口的流：流号与写进 RESET_STREAM / STOP_SENDING 的应用错误码
+    /**
+     * @brief 一条被本端收口的流：流号与写进 RESET_STREAM / STOP_SENDING 的应用错误码
+     * @details 两条收口途径共用这一条记录：用例要钉的是「有没有把这条流交代给传输层」，
+     *          以及交代时带的是不是 RFC 9114 §8.1 那一档的码。
+     */
     struct AbortedStream
     {
         std::int64_t  streamId{0};             ///< 被收口的流
@@ -2583,6 +2605,7 @@ namespace AsynGyanis::Net
                                  while (co_await request.bodyStream()->readNext())
                                  {
                                  }
+                                 // 终止之后才问这一句：这条流是
                                  // 终止之后才问这一句：这条流是被承载判死的，正文永远也收不满声明的 12 字节
                                  observedTruncation = request.bodyStream()->isTruncated();
                                  isHandlerFinished  = true;

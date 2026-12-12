@@ -100,10 +100,20 @@ namespace AsynGyanis::Net
             FixtureContext()                                  = default;
             FixtureContext(const FixtureContext &)            = delete;
             FixtureContext &operator=(const FixtureContext &) = delete;
+            /**
+             * @brief 移交底层 OpenSSL 上下文的所有权
+             * @details 移交后把源对象置空：两个对象都持同一指针时，先析构的那个会释放，
+             *          后析构的再释放一次就是二次释放。
+             * @param other 被移交的夹具上下文
+             */
             FixtureContext(FixtureContext &&other) noexcept : m_context(other.m_context)
             {
                 other.m_context = nullptr;
             }
+            /**
+             * @brief 释放底层 OpenSSL 上下文
+             * @details 空指针是合法状态（证书加载失败的 server() 就交回一个空的），这里只判空、不报错。
+             */
             ~FixtureContext()
             {
                 if (m_context != nullptr)
@@ -143,6 +153,11 @@ namespace AsynGyanis::Net
                 return holder;
             }
 
+            /**
+             * @brief 取底层 OpenSSL 上下文
+             * @details 裸指针只借不转交：所有权仍归夹具，调用方不得自己释放。
+             * @return SSL_CTX * 上下文指针，加载失败时为空
+             */
             [[nodiscard]] SSL_CTX *get() const noexcept
             {
                 return m_context;
@@ -158,7 +173,11 @@ namespace AsynGyanis::Net
             return text.empty() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
         }
 
-        /// 客户端一侧的包号空间：包保护密钥、发包号，以及已收包号与握手字节的偏移
+        /**
+         * @brief 客户端一侧的包号空间：包保护密钥、发包号，以及已收包号与握手字节的偏移
+         * @details 这些字段被故意做成公开可写：用例要直接改密钥（造换代）、改抑制标志（造永久在途）、
+         *          塞乱序段（造乱序到达）——站在封装的对面才有办法构造这些状态。
+         */
         struct ClientSpace
         {
             std::optional<QuicPacketKeys>                      readKeys{};
@@ -522,7 +541,11 @@ namespace AsynGyanis::Net
                 spaceOf(level).suppressesAcknowledgements = true;
             }
 
-            /// 撤销上面的抑制：这个空间恢复回 ACK
+            /**
+             * @brief 撤销上面的抑制：这个空间恢复回 ACK
+             * @details 抑制与恢复成对使用，用来把「一段时期不确认」夹在用例中间。
+             * @param level 要恢复的加密级别
+             */
             void resumeAcknowledgements(const QuicEncryptionLevel level) noexcept
             {
                 spaceOf(level).suppressesAcknowledgements = false;
@@ -758,6 +781,11 @@ namespace AsynGyanis::Net
                 return spaceOf(level).receivedPacketNumbers.size();
             }
 
+            /**
+             * @brief 本端 TLS 握手是否已完成
+             * @details 直接问 TLS 胶水层，不看包数或帧数——握手完成的判据只在那一层成立。
+             * @return bool 已完成为 true
+             */
             [[nodiscard]] bool isHandshakeCompleted() const noexcept
             {
                 return m_tls->isHandshakeCompleted();
@@ -787,6 +815,11 @@ namespace AsynGyanis::Net
                 return m_handshakeDoneLevel;
             }
 
+            /**
+             * @brief 本端是否收到过对端的 CONNECTION_CLOSE
+             * @details 收口原因与错误码另有字段存，这里只回答「有没有」这一问。
+             * @return bool 收到过为 true
+             */
             [[nodiscard]] bool sawConnectionClose() const noexcept
             {
                 return m_sawConnectionClose;
@@ -1387,7 +1420,13 @@ namespace AsynGyanis::Net
             return key;
         }
 
-        /// 把一条服务端产出的数据报交给客户端替身（含路径标识的那份结构直接转过来）
+        /**
+         * @brief 把一条服务端产出的数据报交给客户端替身
+         * @details 替身只认裸字节，所以这里把带路径标识的那份结构剥开、只转 bytes；
+         *          路径标识由替身按来源地址自己判，不靠这条结构传。
+         * @param client 客户端替身
+         * @param datagram 服务端刚产出的数据报
+         */
         void consumeOutbound(InMemoryQuicClient &client, const QuicOutboundDatagram &datagram)
         {
             client.consume(std::vector<std::uint8_t>(datagram.bytes.begin(), datagram.bytes.end()));

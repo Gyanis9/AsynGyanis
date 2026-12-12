@@ -56,6 +56,7 @@ namespace AsynGyanis::Net
         constexpr std::array<std::uint8_t, 4> kZeroMaskKey{0, 0, 0, 0};
         /**
          * @brief 客户端发来的一帧解好掩码之后的样子
+         * @details 原始那一截（首字节、掩码位、掩码键）与解掩码后的负载都留着：断言既能看解出来的内容，也能回查线上帧头有没有被改写。
          */
         struct WireFrame
         {
@@ -64,7 +65,10 @@ namespace AsynGyanis::Net
             std::array<std::uint8_t, 4> maskKey{};       ///< 掩码键原值（未掩码时全 0）
             std::string                 payload;         ///< 已解掩码的负载
         };
-        /// 一次用例运行的结论：握手成不成、交付了什么、发出去几帧、以及两份线上读数
+        /**
+         * @brief 一次用例运行的结论：握手成不成、交付了什么、发出去几帧、以及两份线上读数
+         * @details 失败原因与失败类别分开收：类别是调用方能分支的那一层，文本只做可读输出；发送与接收两路的读数分开摆，便于分辨「握手成了但之后自己收口」这类情形。
+         */
         struct ClientRunOutcome
         {
             bool                                     is_connected{false};          ///< connect() 是否成功
@@ -148,7 +152,10 @@ namespace AsynGyanis::Net
                 }
                 return true;
             }
-            /// 把接收缓冲压小：让「对端不读」尽快变成写侧背压
+            /**
+             * @brief 把接收缓冲压小：让「对端不读」尽快变成写侧背压
+             * @return true 表示接收缓冲已压到 4 KB；失败时用例的前提不成立，应直接判红
+             */
             bool shrinkReceiveBuffer() const
             {
                 return Platform::Socket::setReceiveBufferSize(m_socket, 4096);
@@ -213,6 +220,9 @@ namespace AsynGyanis::Net
             }
             ScriptedWsPeer(const ScriptedWsPeer &)            = delete;
             ScriptedWsPeer &operator=(const ScriptedWsPeer &) = delete;
+            /**
+             * @brief 析构先置收摊标志再 join 工作线程，脚本必须能自己收口
+             */
             ~ScriptedWsPeer()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -221,13 +231,19 @@ namespace AsynGyanis::Net
                     m_worker.join();
                 }
             }
-            /// 起工作线程并等它把端口报回来
+            /**
+             * @brief 起工作线程并等它把端口报回来
+             * @return true 表示工作线程已在随机端口上监听；等到上限仍没报端口则为 false
+             */
             bool start()
             {
                 m_worker = std::thread([this] { run(); });
                 return waitFor([this] { return m_port.load(std::memory_order_acquire) != 0U; });
             }
-            /// 脚本已经跑完了吗（等到上限为止）
+            /**
+             * @brief 脚本已经跑完了吗（等到上限为止）
+             * @return true 表示脚本已跑完；等到上限仍未跑完则为 false
+             */
             bool finished()
             {
                 return waitFor([this] { return m_isFinished.load(std::memory_order_acquire); });

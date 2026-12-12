@@ -215,6 +215,10 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 写阻塞用例的观测结果
+         * @details 发送缓冲灌满后 asyncSend 会挂在「等可写」上，用例再用取消或关闭套接字把它拽回来，
+         *          于是失败原因要分路记录：是否如实报告失败、原因是被关闭还是被取消、原生错误号是否
+         *          落在 socket 空间。completedRoundCount 记失败前已成功提交的轮数，用来排除
+         *          「一轮都没真正写出去」这种伪命中。
          */
         struct SendObservation
         {
@@ -675,6 +679,7 @@ namespace AsynGyanis::Core
         Task<>      connectTask = client.asyncConnect(InetAddress("127.0.0.1", listeningPort));
         connectTask.handle().resume();
 
+        // 回环连接可能立即
         // 回环连接可能立即成功，也可能返回 EINPROGRESS 而挂起等待可写：后者要靠事件循环推进
         ASSERT_TRUE(advanceUntil(loop, [&connectTask] { return connectTask.isReady(); })) << "连接未在预期内完成";
         EXPECT_NO_THROW(connectTask.handle().promise().result());

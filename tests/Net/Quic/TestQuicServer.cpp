@@ -176,6 +176,13 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 先停服务器再停循环、最后 join，三者缺一都会留下悬空引用
+             * @details 顺序不能换：服务器对象注册在循环上，先 m_loop.stop() 会让它到析构时仍持有
+             *          已失效的循环指针；先 m_server->stop() 让它在循环还活着时把自己的注册与定时器
+             *          撤干净，循环随后才能干净收场。join 放最后是等循环线程真的走完 run()，否则
+             *          线程对象析构时 std::terminate。
+             */
             ~RunningQuicServer()
             {
                 m_server->stop();
@@ -479,6 +486,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 只把连接准入换算转发出来的探针（不起对象，理由同 TickerWakePointProbe）
+         * @details 准入判定里 0 = 不限这条口径只能靠纯换算直测：真起一台服务器要证书、要 UDP 端口、
+         *          还得等循环起来，而判据只有一个 if。构造继承 + using 转发让判定变成静态调用，
+         *          用例因此能在毫秒级把上限与计数的边界逐格钉住。
          */
         class ConnectionAdmissionProbe : public QuicServer
         {

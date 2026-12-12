@@ -52,19 +52,28 @@ namespace AsynGyanis::Net
             return parameters;
         }
 
-        /// 本端（服务端）参数：连接级 4096，各类流级 1024，双向 4 条、单向 2 条
+        /**
+         * @brief 本端（服务端）参数：连接级 4096，各类流级 1024，双向 4 条、单向 2 条
+         * @return 填好上述数值的 transport parameters，直接喂给 QuicStreamLayer 的构造函数
+         */
         QuicTransportParameters makeLocalParameters()
         {
             return makeParameters(4096, 1024, 1024, 1024, 4, 2);
         }
 
-        /// 对端（客户端）参数：连接级 8192，流级 2048，双向 4 条、单向 2 条
+        /**
+         * @brief 对端（客户端）参数：连接级 8192，流级 2048，双向 4 条、单向 2 条
+         * @return 填好上述数值的 transport parameters，交给 adoptPeerParameters
+         */
         QuicTransportParameters makePeerParameters()
         {
             return makeParameters(8192, 2048, 2048, 2048, 4, 2);
         }
 
-        /// 建好并把对端参数用上：多数发送侧用例省掉一遍 adopt
+        /**
+         * @brief 建好并把对端参数用上：多数发送侧用例省掉一遍 adopt
+         * @return 已 adopt 对端参数的流层；本端与对端的两套额度都已就位
+         */
         QuicStreamLayer makeEstablishedLayer()
         {
             QuicStreamLayer layer(makeLocalParameters());
@@ -150,7 +159,12 @@ namespace AsynGyanis::Net
             return text;
         }
 
-        /// 一次窗口更新的收集结果，省掉每个用例两行样板
+        /**
+         * @brief 一次窗口更新的收集结果，省掉每个用例两行样板
+         * @details 四个字段是同一次 collectFrames 的并列产出，必须一起读：帧字节、排进帧的字节区间、
+         *          本包的收口宣告，以及「这一轮到底有没有收出帧」；调用方按 hasFrames 分支，避免
+         *          把空帧当成一次真实发送。本类型只是搬运，不做校验也不持有流层。
+         */
         struct Collected
         {
             std::string                         frames{};         ///< 编出来的帧字节

@@ -29,7 +29,13 @@ namespace AsynGyanis::Net
         constexpr std::size_t kHeaderCountLimit        = 100;       ///< 头部条数上限
         constexpr std::size_t kHeaderBlockLimitInBytes = 64 * 1024; ///< 头部块总长上限
 
-        /// 上限探测用的「方法原文 + 期望枚举」配对
+        /**
+         * @brief 方法名映射探测用的「方法原文 + 期望枚举」配对
+         * @details 用例按这张表逐条走请求行解析：methodText 是请求行里的方法原文，
+         *          expectedMethod 是解析后应得到的枚举值。表驱动而非逐条写断言，
+         *          是为了让「识别哪些方法、其余一律折叠为 UNKNOWN」这条规则在新增方法时
+         *          只改数据、不改用例逻辑。
+         */
         struct MethodProbe
         {
             std::string_view methodText;     ///< 请求行里的方法原文

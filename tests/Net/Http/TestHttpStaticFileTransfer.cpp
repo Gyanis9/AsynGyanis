@@ -69,6 +69,13 @@ namespace AsynGyanis::Net
         class TemporaryTransferTree
         {
         public:
+            /**
+             * @brief 建一棵本用例独占的临时静态站点：目录名带三重盐值，两个文件内容确定性生成
+             * @details 目录建在系统临时目录下，名字里掺了时刻、进程内序号与线程号，这样
+             *          gtest_discover_tests 起的并行用例不会撞同一棵树。两个正文由固定种子铺出，
+             *          于是失败时「期望字节」不必落盘也能复算。目录或文件建不起来直接抛：夹具都站
+             *          不住，后面的断言没有意义。
+             */
             TemporaryTransferTree()
             {
                 static std::atomic<unsigned int> sequenceCounter{0};
@@ -90,6 +97,11 @@ namespace AsynGyanis::Net
                 writeBytes(m_baseDirectory / "small.bin", m_smallContent);
             }
 
+            /**
+             * @brief 递归删掉本次建起的目录树，用例失败也不留垃圾
+             * @details 用 error_code 版本的 remove_all 吞掉失败：析构里抛会直接终止进程，而目录残留
+             *          只是下次运行多占一份临时空间，不影响任何断言。
+             */
             ~TemporaryTransferTree()
             {
                 std::error_code error;
@@ -178,6 +190,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 字节流里一条响应的定位结果
+         * @details 三个字段是同一次解析的并列产出：头部块单独留成文本供断言状态码与首部，正文只给偏
+         *          移与长度而不拷贝，大正文因此可以整份比字节而不多占一份内存。长度取自
+         *          content-length，所以只对定长响应成立；调用方按「解析出来了吗」决定继续读还是收口。
          */
         struct ResponseSlice
         {

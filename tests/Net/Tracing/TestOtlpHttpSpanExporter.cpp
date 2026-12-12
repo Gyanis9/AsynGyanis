@@ -51,7 +51,12 @@ namespace
     constexpr std::string_view          kSpanId         = "1111222233334444";
     constexpr std::string_view          kCollectorToken = "Bearer collector-token";
 
-    /// 采集端收到的东西，以及本台假采集端该回的状态码
+    /**
+     * @brief 采集端收到的东西，以及本台假采集端该回的状态码
+     * @details 收到的报文字段归 m_mutex 管，因为路由回调跑在服务器循环线程、断言跑在用例线程；
+     *          该回什么归 std::atomic 管，因为用例要在请求到达前后随时改它，而回调只读一次。
+     *          两种同步手段分开用，是为了让「写报文」这条慢路径不与「读状态码」抢同一把锁。
+     */
     struct CollectorState
     {
         std::mutex                                         m_mutex;
@@ -141,6 +146,12 @@ namespace
     class SilentListener
     {
     public:
+        /**
+         * @brief 绑到 INADDR_LOOPBACK 的随机端口并开始 listen，记下内核分配的端口
+         * @details 端口交给内核挑（bind 时给 0）而不是自己猜一个：并发跑用例时固定端口会和
+         *          上一个还没退干净的监听撞车。这里只 bind + listen，一个连接都不 accept——
+         *          半开连接队列占满之前，客户端侧看到的就是「连得上、没人答」。
+         */
         SilentListener()
         {
             const AsynGyanis::Platform::Socket::Initialization network;
@@ -160,6 +171,9 @@ namespace
             m_port = ntohs(bound.sin_port);
         }
 
+        /**
+         * @brief 关掉监听描述符；句柄为 -1 时什么也不做
+         */
         ~SilentListener()
         {
             if (m_descriptor != -1)
@@ -213,6 +227,12 @@ namespace
         return {record};
     }
 
+    /**
+     * @brief 一份服务名为 otlp-exporter-test 的静态资源描述
+     * @details 用函数内静态对象而不是全局常量，是为了让它在首次使用时才构造：别的用例在本
+     *          文件之外跑时不必为这份资源付出初始化代价，同时返回引用免掉每批一次的拷贝。
+     * @return const TraceResource & 长期有效的资源描述
+     */
     const TraceResource &testResource()
     {
         static const TraceResource resource{.serviceName = "otlp-exporter-test", .serviceVersion = {}};

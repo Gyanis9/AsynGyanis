@@ -67,6 +67,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一条被接手记录
+         * @details 分发器把描述符交出去之后本进程就不再持有它；记录下「哪个线程接的手」是为了断言同一条连接
+         *          只被一个工作线程接手——两次接手会让同一个描述符被两个线程 close。
          */
         struct HandoffRecord
         {
@@ -206,6 +208,7 @@ namespace AsynGyanis::Core
          * @brief 描述符是否还开着
          * @details 未连接的 TCP 套接字问名字报「参数无效」，已被关掉的报「不是套接字」，
          *          两者足以区分「开着但没绑定」与「已经关了」；POSIX 上直接问 F_GETFD
+         * @param fileDescriptor 待检查的描述符（不接管所有权，只探测）
          * @return true 仍开着
          */
         bool isDescriptorStillOpen(const int fileDescriptor)

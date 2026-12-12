@@ -35,6 +35,9 @@ namespace AsynGyanis::Net
     {
         /**
          * @brief 最小自省对端：记录收到的完整请求（头 + 体），回一条可换的响应
+         * @details 用阻塞 socket 单线程跑：本夹具只服务一条请求，用事件循环反而要额外解释
+         *          「为什么响应没出去」；把原始字节原样留住，是为了让用例能断言客户端发的是
+         *          表单编码而不是 JSON
          */
         class MiniIntrospectionServer
         {
@@ -44,6 +47,11 @@ namespace AsynGyanis::Net
             MiniIntrospectionServer(const MiniIntrospectionServer &)            = delete;
             MiniIntrospectionServer &operator=(const MiniIntrospectionServer &) = delete;
 
+            /**
+             * @brief 先置停止标记再等线程收摊
+             * @details 顺序不能反：先 join 再置标记，阻塞在 accept/recv 上的线程永远等不到退出条件；
+             *          标记用 release 发布，保证线程侧读到它时此前的 socket 设置都已可见
+             */
             ~MiniIntrospectionServer()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -53,6 +61,12 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 起后台线程并从 bind 结果里取出端口
+             * @return bool 是否在 2 秒内绑到端口；false 表示对端没起来，调方应直接失败
+             * @details 端口由内核分配（sin_port = 0），只能等线程回填；这里用有界轮询而不是条件变量，
+             *          因为绑端口失败时线程会静默返回，等条件变量会一直挂着
+             */
             [[nodiscard]] bool start()
             {
                 m_worker            = std::thread([this] { run(); });

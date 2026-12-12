@@ -31,7 +31,11 @@ namespace AsynGyanis::Net
         using namespace std::chrono_literals;
         constexpr auto kClientWaitTimeout = std::chrono::seconds{10};
 
-        /// 一轮「建连 → 发 N 次同样的请求 → 收尾」的结论
+        /**
+         * @brief 一轮「建连 → 发 N 次同样的请求 → 收尾」的结论
+         * @details 三个向量按请求顺序一一对应：失败的那条在 errors 里留中文原因，statusCodes 就留在 0 上，
+         *          因而不必再另立「第几条失败」的标记——空串与 0 本身就是位置信息。
+         */
         struct ClientRunOutcome
         {
             bool                     isStarted{false}; ///< 前奏与本端 SETTINGS 是否走完（含收到对端 SETTINGS）
@@ -107,7 +111,12 @@ namespace AsynGyanis::Net
                         });
         }
 
-        /// 脚本化对端读到的一串帧，以及读过程中出的错
+        /**
+         * @brief 脚本化对端读到的一串帧，以及读过程中出的错
+         * @details 解码器由调用方跨次调用持有（见 readPeerFrames），半帧要拼完才能算一条，所以 errorText 记的
+         *          是「拼帧失败」而不是「读失败」：读不到字节时直接把手上的帧交回去，由用例去分「对端收口」
+         *          与「帧不合规」这两种收场。
+         */
         struct PeerFrames
         {
             std::vector<Http2Frame> frames;    ///< 解出来的帧，按到达顺序
@@ -264,7 +273,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 本端走完全程的结论（走「描述符对 + 脚本对端」这一趟）
+        /**
+         * @brief 本端走完全程的结论（走「描述符对 + 脚本对端」这一趟）
+         * @details 这一趟没有真实服务端，通路两端都攥在用例手里，所以只留状态码与失败原因两位：正文与头部
+         *          另由收帧的对端自己看，不在这里重复留一份。
+         */
         struct RawPairRunOutcome
         {
             bool        isStarted{false}; ///< 前奏是否走完
@@ -305,7 +318,12 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「一条连接只许开一条流」那趟的结论
+        /**
+         * @brief 「一条连接只许开一条流」那趟的结论
+         * @details 额度从默认的 2^30 压到 1 才有这个形状（见 runStreamBudgetClient），第一条收齐之后连接应当
+         *          自己退场，第二条因此拿不到状态码。isHealthyAfterFirst 记的就是「退场走得干不干净」——
+         *          缺了它，第二条被拒这件事分不清是额度闸生效还是连接已经坏了。
+         */
         struct StreamBudgetRunOutcome
         {
             bool        isStarted{false};   ///< 前奏是否走完
@@ -345,7 +363,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「一条在途、额度刚见顶」时提第二条的结论
+        /**
+         * @brief 「一条在途、额度刚见顶」时提第二条的结论
+         * @details 第一条刻意挂在半路（对端只收不答）才测得着闸本身：顺序那趟里第一条已收齐、连接随即退场，
+         *          闸拆掉也照样绿。isFirstStillPending 是反证——第二条被拒不该连坐在途的第一条。
+         */
         struct BusyBudgetRunOutcome
         {
             bool        isStarted{false};           ///< 前奏是否走完
@@ -422,7 +444,13 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「头块切片」「尾部头块」「响应收齐之后还来一帧」几趟共用的结论
+        /**
+         * @brief 「头块切片」「尾部头块」「响应收齐之后还来一帧」几趟共用的结论
+         * @details 几趟共用一份结构，字段自然比单趟需要的多：headers 与 trailers 分开放，是因为尾部头块要在
+         *          正文之后才到；isGuaranteedUnprocessed 认的是 RFC 9113 §8.7 那两种「保证没被处理过」的形状
+         *          （REFUSED_STREAM 或 GOAWAY 的 last-stream-id），有它才能把「可以安全重试」与「可能已执行」
+         *          分开。
+         */
         struct HeaderBlockRunOutcome
         {
             bool                                             isStarted{false};
@@ -626,7 +654,11 @@ namespace AsynGyanis::Net
             return encodeHttp2SettingsFrame(payload);
         }
 
-        /// 「请求发出过、对端没答」这一位的结论
+        /**
+         * @brief 「请求发出过、对端没答」这一位的结论
+         * @details 「发出过」与「收到过」分开记：对端先把请求读完再收口，字节确实上了路却一个字都没答，
+         *          两位合起来才判得出这是「可以重试」而不是「根本没发出去」。
+         */
         struct SentFlagRunOutcome
         {
             bool isStarted{false};
@@ -668,7 +700,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「对端只给了半截响应就收口」的结论
+        /**
+         * @brief 「对端只给了半截响应就收口」的结论
+         * @details 状态码与正文都停在 200 与那半截上——解出 200 只说明头块完好，正文有没有等到 END_STREAM
+         *          才决定这条流成不成立，所以主判据是 isOk 而不是状态码。
+         */
         struct TruncatedRunOutcome
         {
             bool        isStarted{false};
@@ -718,7 +754,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「正文越过本端上限」这一趟的结论
+        /**
+         * @brief 「正文越过本端上限」这一趟的结论
+         * @details body 记的是越界之后本端实际留下的字节，isHealthyAfterBreach 记的是连接还能不能被池派新请求：
+         *          正文越界是流级错误，不该当作整条连接坏了。
+         */
         struct BodyLimitRunOutcome
         {
             bool        isStarted{false};
@@ -784,7 +824,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「两条大正文同时堵在写上」的结论
+        /**
+         * @brief 「两条大正文同时堵在写上」的结论
+         * @details 量的是「两个协程同时堵在同一条通路的写上」那一刻的 isHealthyWhileStalled 与 inFlightWhileStalled，
+         *          而 peerDecodeErrorText 用来抓被撕开的字节：两路写入交错写坏了帧边界，就会在对端的解码处露出来。
+         */
         struct ContendedWriteRunOutcome
         {
             bool        isStarted{false};
@@ -1021,7 +1065,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 一趟「脚本化响应」的结论：本端看到的结果与对端收到的回帧
+        /**
+         * @brief 一趟「脚本化响应」的结论：本端看到的结果与对端收到的回帧
+         * @details 一趟里同时留两边的结论，省得调用方再拼两份返回值；脚本对端与本端跑在同一条循环上，
+         *          run() 返回时两边都已收口。
+         */
         struct ScriptedResponseRun
         {
             PeerFrames            received; ///< 对端收到的本端回帧
@@ -1073,7 +1121,11 @@ namespace AsynGyanis::Net
             isStarted       = co_await connection->start(kClientWaitTimeout);
             co_return;
         }
-        /// 两条请求同时在一条连接上跑完之后留下的结论
+        /**
+         * @brief 两条请求同时在一条连接上跑完之后留下的结论
+         * @details bodies 与 errors 按提交顺序放，而不是按完成顺序：对端倒序作答、正文按各自的 :path 回，
+         *          判据因此不依赖子协程被调度的先后。
+         */
         struct MultiplexRunOutcome
         {
             bool                     isStarted{false};
@@ -1109,7 +1161,10 @@ namespace AsynGyanis::Net
                 m_loop->scheduler().schedule(waiter);
             }
 
-            /// 已经到齐就不挂
+            /**
+             * @brief 已经到齐就不挂
+             * @return bool true 表示计数已归零，驱动者不必挂起
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return m_remaining == 0U;
@@ -1126,6 +1181,11 @@ namespace AsynGyanis::Net
                 return true;
             }
 
+            /**
+             * @brief 被叫醒后没有值可交：这个 awaiter 只负责「等齐」
+             * @details 结果是各子协程自己写进调用方格子的，这里空实现；写成有返回值反而会让调用方
+             *          误以为会合能带回结果。
+             */
             void await_resume() const noexcept
             {
             }
@@ -1254,7 +1314,12 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「逐批交付」这一趟的结论（对端是自家服务端）
+        /**
+         * @brief 「逐批交付」这一趟的结论（对端是自家服务端）
+         * @details 接收口交来的每一批按交付顺序留在 batches 与 isLastFlags 里，returnedBody 应恒为空——挂了接收口
+         *          之后正文不再交回请求；末尾两条是同一连接上紧接着那一发普通请求的结论，用来证明收口没把
+         *          连接弄坏。
+         */
         struct BatchDeliveryRunOutcome
         {
             bool isStarted{false}; ///< 前奏是否走完
@@ -1317,7 +1382,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「接收口收口」这一趟的结论（对端是脚本化的假对端，重点是它看见本端发了哪些帧）
+        /**
+         * @brief 「接收口收口」这一趟的结论（对端是脚本化的假对端，重点是它看见本端发了哪些帧）
+         * @details 帧本身由对端收进 PeerFrames（见 runBatchPeerCapturingFrames），这里只留批数与连接状态：
+         *          isHealthyAfterStop 说明半路收口是流级动作，不该把整条连接判死。
+         */
         struct ReceiverStopRunOutcome
         {
             bool        isStarted{false};          ///< 前奏是否走完
@@ -1422,7 +1491,11 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        /// 「收进活链那一步顺手把没人再访问的死链摘掉」这一趟在 h2 侧的结论
+        /**
+         * @brief 「收进活链那一步顺手把没人再访问的死链摘掉」这一趟在 h2 侧的结论
+         * @details 三个计数卡的是「摘除只在收新链那一步顺手做」：死链关掉而没人再取用时还留在表上，等给另一个
+         *          端点收进活链时才被摘掉，且留下的必须就是活的那条——顺序或时机错了，计数会先对不上。
+         */
         struct Http2PruneRoundTripOutcome
         {
             bool        isOpened{false};                 ///< 两条链路是否都握上手（前提，缺了后面几条都是空的）

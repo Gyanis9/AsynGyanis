@@ -49,7 +49,11 @@ namespace
     constexpr std::chrono::milliseconds kWaitBudget{5000};
     constexpr std::string_view          kCollectorToken = "Bearer metrics-collector-token";
 
-    /// 采集端收到的东西
+    /**
+     * @brief 采集端收到的东西：最后一条正文、媒体类型、Authorization 头部与请求计数
+     * @details 用例要断言的是「导出器真的按周期发了、带对了令牌与媒体类型」；
+     *          三段字符串用 mutex 保护（写入方在路由回调，读取方在测试线程），计数走原子量免锁。
+     */
     struct CollectorState
     {
         std::mutex       m_mutex;
@@ -129,7 +133,12 @@ namespace
         return configuration;
     }
 
-    /// 固定出的出处
+    /**
+     * @brief 固定出一份出处（service.name 与 service.version）
+     * @details 名称写死成定值，用例才能在导出报文里按字符串直接找它；
+     *          version 故意留空，用来钉住「空字段也要原样出现在报文里」。
+     * @return TraceResource 供导出器写进 resource 段的出处
+     */
     TraceResource testResource()
     {
         return TraceResource{.serviceName = "otlp-metrics-exporter-test", .serviceVersion = {}};

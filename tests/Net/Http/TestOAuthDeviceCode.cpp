@@ -51,6 +51,7 @@ namespace AsynGyanis::Net
             MiniDeviceServer(const MiniDeviceServer &)            = delete;
             MiniDeviceServer &operator=(const MiniDeviceServer &) = delete;
 
+            /// 置停止标志并 join 后台线程；监听套接字随线程退出一起收掉
             ~MiniDeviceServer()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -60,6 +61,10 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 起后台服务线程并等它报出监听端口
+             * @return 2 秒内拿到非零端口返回 true，否则 false（用例据此跳过或直接失败）
+             */
             [[nodiscard]] bool start()
             {
                 m_worker            = std::thread([this] { run(); });

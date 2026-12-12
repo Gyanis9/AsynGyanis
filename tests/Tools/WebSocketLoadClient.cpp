@@ -19,6 +19,11 @@ namespace
     using AsynGyanis::Net::WebSocketClient;
     using AsynGyanis::Net::WebSocketOpCode;
 
+    /**
+     * @brief 压测客户端的命令行选项，字段初值即缺省值
+     * @details durationSeconds 为 0 表示不按时间收尾，只发满 messages 条；两者都给时先到者为准，
+     *          这样同一个二进制既能跑固定条数也能跑固定时长
+     */
     struct Options
     {
         std::string   host{"127.0.0.1"};
@@ -30,6 +35,14 @@ namespace
         long          timeoutMs{30000};
     };
 
+    /**
+     * @brief 解析 --url/--messages 等命令行选项
+     * @details 遇到缺值或无法识别的地址直接往 stderr 写原因并 exit(2)：这是压测工具，
+     *          参数错了继续跑只会产出无意义的数字
+     * @param argumentCount argv 长度
+     * @param argumentValues argv 本体
+     * @return Options 填好的选项
+     */
     Options parseOptions(const int argumentCount, char *argumentValues[])
     {
         Options options;
@@ -160,6 +173,14 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 解析选项、跑压测协程，按结果给退出码
+ * @details 协程挂在独立线程的事件循环上跑，主线程只轮询完成标志：事件循环一旦 run() 就不回来，
+ *           没有完成标志就没法在超时后收手。退出码取 0/1，供脚本直接判成功
+ * @param argumentCount argv 长度
+ * @param argumentValues argv 本体
+ * @return int 全部消息成功往返为 0，否则为 1
+ */
 int main(const int argumentCount, char *argumentValues[])
 {
     const Options     options = parseOptions(argumentCount, argumentValues);

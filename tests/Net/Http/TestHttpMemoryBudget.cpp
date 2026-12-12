@@ -25,7 +25,12 @@ namespace AsynGyanis::Net
     {
         using namespace HttpTestSupport;
 
-        /// 预算用例用的限额：超时都设长，避免清扫协程在断言之前把连接收口掉
+        /**
+         * @brief 预算用例用的限额：超时都设长，避免清扫协程在断言之前把连接收口掉
+         * @details 三个超时统一放宽到 10 秒：本用例量的是内存预算的触发点，超时若保持默认值，
+         *          空闲清扫会先一步把连接收口，断言还没跑就已经读不到那条连接了。
+         * @return HttpServerLimits 只改了超时三项、其余字段取默认值的限额
+         */
         HttpServerLimits makeBudgetTestLimits()
         {
             HttpServerLimits limits;

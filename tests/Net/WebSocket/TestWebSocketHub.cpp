@@ -112,6 +112,9 @@ namespace AsynGyanis::Net
         private:
             /**
              * @brief 把当前协程挂进 parkedWriter 的极简 awaitable
+             * @details 只为制造「写协程停在发送回调里」这一个状态：await_ready 恒为 false
+             *          保证真挂起，await_suspend 把句柄存进路径对象，好让用例在别处 resume；
+             *          await_resume 不返回数据——挂起期间没有需要带回协程的值。
              */
             struct ParkHere
             {

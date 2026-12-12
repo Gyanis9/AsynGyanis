@@ -83,6 +83,11 @@ namespace AsynGyanis::Net
         class LoopbackDescriptorPair
         {
         public:
+            /**
+             * @brief 现建一对已连好的本机描述符：一端给被测流，一端留给测试自己
+             * @details 走 Platform::FileDescriptor::createPair，失败不抛异常，只把两端都归成 kInvalid；
+             *          用例要先 isValid() 探测再决定跳过，不能带着无效编号继续跑。
+             */
             LoopbackDescriptorPair()
             {
                 m_creationSucceeded = Platform::FileDescriptor::createPair(m_streamSide, m_peerSide);
@@ -93,6 +98,11 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 关闭还留在夹具手里的两端描述符
+             * @details takeStreamSide 取走的那一端已被换成 kInvalid，close 对它是空操作；
+             *          因此交给被测流的一端不会被这里重复关闭，复用过的编号也不会误伤。
+             */
             ~LoopbackDescriptorPair()
             {
                 Platform::FileDescriptor::close(m_streamSide);
@@ -102,13 +112,21 @@ namespace AsynGyanis::Net
             LoopbackDescriptorPair(const LoopbackDescriptorPair &)            = delete;
             LoopbackDescriptorPair &operator=(const LoopbackDescriptorPair &) = delete;
 
-            /// 两端是否都创建成功
+            /**
+             * @brief 两端是否都创建成功
+             * @return bool 成对创建成功为 true；为 false 时用例应提前返回而不是继续
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return m_creationSucceeded;
             }
 
-            /// 测试自己那一端：用它写入被测流要读的数据、读取被测流写出的数据
+            /**
+             * @brief 取测试自己那一端的描述符
+             * @details 测试用它写入被测流要读的数据、读取被测流写出的数据；
+             *          另一端已经（或将要）由 takeStreamSide 交给被测流。
+             * @return int 原始描述符编号，调用方拿不到关闭责任
+             */
             [[nodiscard]] int peerSide() const noexcept
             {
                 return m_peerSide;
@@ -178,7 +196,13 @@ namespace AsynGyanis::Net
             return waitForCondition([&outcome] { return outcome.completed.load(std::memory_order_acquire); }, timeout);
         }
 
-        /// 结果槽是否已在时限内完成且没有抛异常
+        /**
+         * @brief 结果槽是否已在时限内完成且没有抛异常
+         * @details 完成标志按 acquire 读，保证先于它写入的失败类别已经可见；
+         *          两个条件缺一不可——只看到完成而类别不是 None，仍算没干净跑完。
+         * @param outcome 被测操作共用的结果槽
+         * @return bool 干净跑完为 true
+         */
         bool completedCleanly(const OperationOutcome &outcome)
         {
             return outcome.completed.load(std::memory_order_acquire) && outcome.failure == FailureKind::None;

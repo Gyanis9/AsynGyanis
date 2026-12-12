@@ -133,6 +133,9 @@ namespace AsynGyanis::Database
     {
         /**
          * @brief 真机订阅用例的夹具：组配置、开键空间事件，收尾把服务端配置还回去
+         * @details 订阅连接与写入连接必须分开：订阅中的连接一旦插入普通命令，推送会抢在回复前面，
+         *          「一条命令一条回复」的配对当场错位。SetUp 先用 m_writer 读回 notify-keyspace-events 原值再置 KEA，
+         *          TearDown 原样还原且不判失败——环境问题不该变成用例红；驱动未编译或连不上服务端时整类 GTEST_SKIP
          */
         class RedisSubscriptionIntegration : public ::testing::Test
         {

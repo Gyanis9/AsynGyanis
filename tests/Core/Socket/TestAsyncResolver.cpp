@@ -169,6 +169,12 @@ namespace AsynGyanis::Core
      */
     TEST(AsyncResolver, CacheEntriesExpireAfterTheConfiguredTimeToLive)
     {
+        /**
+         * @brief 用例退出时把注入的 lookup 与缩短的缓存有效期一起回滚
+         * @details 本用例把 TTL 从默认 60 秒压到 200 毫秒，并装了假 lookup；断言中途失败提前离开
+         *          作用域时也必须还原，否则污染同进程里的后续用例。放进局部类型的析构里，
+         *          三种离开路径（正常返回、ASSERT 提前返回、抛异常）走的是同一条。
+         */
         struct ResolverSeamReset
         {
             ~ResolverSeamReset()
@@ -232,6 +238,11 @@ namespace AsynGyanis::Core
                     return std::vector<InetAddress>{};
                 });
 
+        /**
+         * @brief 用例退出时清掉注入的 lookup 实现，恢复真实解析
+         * @details 本用例只换 lookup、没动 TTL，所以只回滚这一项。析构里做，是为了让 ASSERT 提前
+         *          返回时注入的假实现也不会留到后续用例——它会把那些用例的解析全指向同一个地址。
+         */
         struct LookupReset
         {
             ~LookupReset()
@@ -262,6 +273,11 @@ namespace AsynGyanis::Core
     TEST(AsyncResolver, ResultWakeBeforeFirstDispatchLeavesNoQueuedTimeoutHandle)
     {
         AsyncResolver::setLookupFunction([](const std::string &, const std::uint16_t port) { return std::vector<InetAddress>{InetAddress("127.0.0.1", port)}; });
+        /**
+         * @brief 用例退出时清掉注入的 lookup 实现，恢复真实解析
+         * @details 与上一个同名守卫同形：本用例只换 lookup 不改 TTL。这里的析构同样要在用例提前
+         *          离开时生效，因为留在运行中的循环与工作线程仍会走到注入实现上。
+         */
         struct LookupReset
         {
             ~LookupReset()

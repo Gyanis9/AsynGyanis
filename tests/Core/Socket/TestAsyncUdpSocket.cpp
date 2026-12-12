@@ -63,6 +63,9 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 收发场景的观测结果
+         * @details 一次「先发后收」协程把所有可断言的事实写回一个结构：发送返回几个字节、收侧拿到几个
+         *           字节与谁发的、以及协程内被抓下的异常文本。用 std::optional 而不是 0 表示「还没走到
+         *           那一步」——零长报文是合法返回值，两者必须能区分。
          */
         struct TransferObservation
         {
@@ -106,6 +109,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 「带标发送 + 读回字段」场景的观测结果
+         * @details readCodepoint 先污染成 CE 再等收侧回填：内核不支持读回 ECN 时字段就留在 CE，用例
+         *           据此区分「真读到 Not-ECT」与「根本没读」，这是本格唯一能证明字段被写过的办法。
          */
         struct EcnTransferObservation
         {
@@ -143,6 +148,7 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 只收一条报文（用于「报文后到」的场景）
+         * @return Task<void> 惰性协程，co_await 之后才真正发起接收并等报文
          * @param receiver 接收套接字
          * @param observation 观测结果
          */
@@ -169,6 +175,9 @@ namespace AsynGyanis::Core
         }
         /**
          * @brief 批次收发的观测结果
+         * @details 收侧按到达顺序记正文，并以「够两条就停」而不是按时间窗收尾：批量接口的契约是条数与
+         *           顺序，用时间判会把调度抖动算成丢包。isReceiveDone 说协程走没走完，receivedDatagramCount
+         *           说真正收到几条，两者不能合并。
          */
         struct BatchTransferObservation
         {
@@ -182,6 +191,7 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 批次先发后收：两条报文各走一次批量接口，收侧按「够两条就停」聚合
+         * @return Task<void> 惰性协程，co_await 之后才真正发起批发送与批接收
          * @param sender 发送套接字
          * @param receiver 接收套接字
          * @param observation 观测结果

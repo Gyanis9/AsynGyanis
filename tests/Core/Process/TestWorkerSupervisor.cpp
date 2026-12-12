@@ -67,6 +67,10 @@ namespace AsynGyanis::Core
         class WorkerLaunchLog
         {
         public:
+            /**
+             * @brief 现建一个临时目录，并把记录文件定成其中的 worker-launches.log
+             * @details 目录随对象生死，析构即清；路径要交给假 worker 当参数，所以构造里就定好。
+             */
             WorkerLaunchLog() : m_directory("WorkerSupervisor")
             {
                 m_path = m_directory.path() / "worker-launches.log";
@@ -1365,6 +1369,11 @@ namespace AsynGyanis::Core
 
         ASSERT_EQ(::setenv("WATCHDOG_USEC", "1000000", 1), 0);
         ASSERT_EQ(::setenv("WATCHDOG_PID", std::to_string(static_cast<long>(::getpid())).c_str(), 1), 0);
+        /**
+         * @brief 离开作用域时撤掉本用例设的两个 watchdog 环境变量
+         * @details 用环境变量喂 watchdog 是外部契约，断言中途失败也必须还原；
+         *          交给析构做，ASSERT_* 提前返回时也能走到。
+         */
         struct EnvironmentRestore
         {
             ~EnvironmentRestore()
@@ -1377,6 +1386,11 @@ namespace AsynGyanis::Core
         const std::optional<std::size_t> pipesBefore = countPipeDescriptors();
         ASSERT_TRUE(pipesBefore.has_value()) << "本环境没有 /proc/self/fd，判据没法成立";
 
+        /**
+         * @brief 离开作用域时把 RLIMIT_NPROC 还原成进入前的值
+         * @details 用例会把它压到 0 来逼出「起不了进程」的路径，压之前先存旧值；
+         *          isActive 兜住「取值那次就失败」的情形——没取到旧值就不能乱还原。
+         */
         struct RlimitRestore
         {
             rlimit previous{};

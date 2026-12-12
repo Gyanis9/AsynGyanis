@@ -68,7 +68,11 @@ namespace AsynGyanis::Net
             ThrowsProtocolErrorFromStart ///< start() 抛 Base::Exception：协议侧自己已经记过日志的那一类
         };
 
-        /// 服务器夹具的构造参数
+            /**
+             * @brief 服务器夹具的构造参数：每一档对应一条被验的行为分支
+             * @details 钩子的建连行为、连接类型、并发上限、按 IP 限额、忙标记、双栈监听、PROXY 头要求各占一档，
+             *          用例按需要挑一档（或叠几档）摆出场景，夹具据此决定监听地址与建连钩子。
+             */
         struct ServerTestOptions
         {
             CreateConnectionMode                    mode{CreateConnectionMode::Normal};      ///< 钩子行为
@@ -281,7 +285,10 @@ namespace AsynGyanis::Net
                 return std::make_shared<Core::Connection>(std::move(socket));
             }
 
-            /// 监听描述符（供用例查询内核实际分配的端口）
+            /**
+             * @brief 监听描述符（供用例查询内核实际分配的端口）
+             * @return int 内核为监听套接字分配到的端口号
+             */
             [[nodiscard]] int listenDescriptor() const
             {
                 return m_acceptor.fileDescriptor();
@@ -345,12 +352,24 @@ namespace AsynGyanis::Net
         class RunningServerFixture
         {
         public:
+            /**
+             * @brief 按选项起一台服务器：构造循环、服务器、驱动 start() 的主协程与循环线程
+             * @details 初始化列表的顺序即成员的实际构造顺序，不能重排：停止观察标记与结果槽要先于服务器和
+             *          任务存在，因为后两者的构造参数里拿了它们。构造完就把 start() 投进循环线程，
+             *          用例随后用 awaitRunning() 等它真的在接连接。
+             * @param options 夹具参数，默认一整档「钩子正常、连接立刻结束」
+             */
             explicit RunningServerFixture(const ServerTestOptions &options = {}) :
                 m_loop(), m_server(m_loop, makeListenAddress(options), options, m_stopObserved), m_serverTask(driveStart(m_server, m_outcome)), m_loopThread(m_loop)
             {
                 m_loopThread.schedule(m_serverTask);
             }
 
+            /**
+             * @brief 收尾：先 join 循环线程让它停手退出，再关服务器
+             * @details 次序不能反：accept 的事件注册与清扫协程的定时器都挂在循环内部的结构上，而 close()
+             *          会销毁这些协程帧；循环还在跑的时候销毁，等于跨线程改动那些无锁结构。
+             */
             ~RunningServerFixture()
             {
                 // 顺序要紧：先让循环线程停手并退出，再收尾服务器。挂起的等待器（accept 的
@@ -397,6 +416,10 @@ namespace AsynGyanis::Net
                 return waitForCondition([this] { return m_drainFinished.load(std::memory_order_acquire); }, waitTimeout);
             }
 
+            /**
+             * @brief 被测服务器本体（引用，不转移所有权）
+             * @return TestTcpServer& 夹具持有的那台服务器
+             */
             [[nodiscard]] TestTcpServer &server() noexcept
             {
                 return m_server;
@@ -421,10 +444,18 @@ namespace AsynGyanis::Net
                         });
                 EXPECT_TRUE(waitForCondition([&isFinished] { return isFinished.load(std::memory_order_acquire); }, kWaitTimeout)) << "投递到循环线程的动作没有在时限内完成";
             }
+            /**
+             * @brief start() 的结束原因（由驱动协程写入，等待后读取）
+             * @return ServerOutcome& 结果槽本体，用例直接比对字段
+             */
             [[nodiscard]] ServerOutcome &outcome() noexcept
             {
                 return m_outcome;
             }
+            /**
+             * @brief 监听描述符（转问服务器；供用例反查内核分配的端口）
+             * @return int 内核分配到的端口号
+             */
             [[nodiscard]] int listenDescriptor() const
             {
                 return m_server.listenDescriptor();
@@ -566,6 +597,9 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 关掉本端套接字：用例放弃这条连接时把描述符还给内核
+             */
             ~LoopbackClient()
             {
                 Platform::FileDescriptor::close(m_descriptor);
@@ -574,6 +608,10 @@ namespace AsynGyanis::Net
             LoopbackClient(const LoopbackClient &)            = delete;
             LoopbackClient &operator=(const LoopbackClient &) = delete;
 
+            /**
+             * @brief 描述符是不是一个仍然有效的套接字
+             * @return bool 套接字尚在（未被 close）时 true
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return Platform::FileDescriptor::isValid(m_descriptor);
@@ -605,7 +643,10 @@ namespace AsynGyanis::Net
                 return true;
             }
 
-            /// 本端是否已被对端收尾（读到 0 或错误都算）：用于断言「服务器把这条连接关了」
+            /**
+             * @brief 本端是否已被对端收尾（读到 0 或错误都算）：用于断言「服务器把这条连接关了」
+             * @return bool 读到 EOF 或错误时 true；尚未有数据可读时 false
+             */
             [[nodiscard]] bool isClosedByPeer() const
             {
                 // 非阻塞地问一句：这条判断要放进轮询等待里，而客户端套接字是阻塞的——直接 recv
@@ -1314,6 +1355,7 @@ namespace AsynGyanis::Net
     /**
      * @brief 钉住「还没读到 PROXY 头」的连接也占一个并发名额
      * @details 上限若只按「已建成会话的连接数」判，一批只完成 TCP 握手、一个字节都不发的对端就能把
+     *          上限整个绕过：描述符与接收缓冲已经被
      *          上限整个绕过：描述符与接收缓冲已经被人占满，而服务器看着还在正常接受、任何计数都不动。
      *          判据取公开可见的那一侧：第二条明明送上了完全合法的头，却在解析之前就被满载挡掉，
      *          而连接管理器此刻一条活跃连接都没有——这两半合起来才说明名额是被「待读头」的那条占着的。

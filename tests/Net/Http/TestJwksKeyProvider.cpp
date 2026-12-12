@@ -167,6 +167,10 @@ namespace AsynGyanis::Net
             MiniJwksServer(const MiniJwksServer &)            = delete;
             MiniJwksServer &operator=(const MiniJwksServer &) = delete;
 
+            /**
+             * @brief 停服务端：置停止位再 join 工作线程
+             * @details join 必须在成员析构之前完成，否则工作线程还在 accept/read 时就可能碰到已销毁的成员
+             */
             ~MiniJwksServer()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -176,6 +180,12 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 起工作线程并等它把端口报回来
+             * @details 端口由内核分配后由线程写回 m_port；这里轮询到它非零或 2 秒超时，
+             *          避免用例在端口就绪前就去连
+             * @return bool 端口已在时限内拿到即为 true
+             */
             [[nodiscard]] bool start()
             {
                 m_worker            = std::thread([this] { run(); });

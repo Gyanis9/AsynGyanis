@@ -76,7 +76,11 @@ namespace AsynGyanis::Core
                 return m_socket.localAddress().port();
             }
 
-            /// 可以用来当候选地址的本机地址
+            /**
+             * @brief 把本监听端映射成可连接的候选地址
+             * @return InetAddress 回环地址加本端口
+             * @note 端口随套接字析构即释放，因此本地址只在监听期间有意义
+             */
             [[nodiscard]] InetAddress address() const
             {
                 return InetAddress::localhost(port());

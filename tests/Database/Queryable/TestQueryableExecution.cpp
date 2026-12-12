@@ -55,6 +55,8 @@ namespace
 {
     /**
      * @brief 账户表对应的结构体（字段顺序与建表语句一致，便于人工对照）
+     * @details 五个字段把四条映射路径一次走全：整数主键、含中文与特殊字符的文本、负数浮点、
+     *          可空列（NULL ↔ std::optional）、以及用 INTEGER 的 0/1 存的布尔量
      */
     struct AccountRow
     {
@@ -67,6 +69,8 @@ namespace
 
     /**
      * @brief 列缺失测试用结构体：声明了表里不存在的列
+     * @details 表名照旧指着 accounts、只多出一列 missing_column：表存在而列不存在，
+     *          判据才能专指「缺列」这一条，不会被「表不存在」的错误抢走
      */
     struct BrokenColumnRow
     {
@@ -76,6 +80,8 @@ namespace
 
     /**
      * @brief 类型不匹配测试用结构体：把 INTEGER 列映射成 std::string
+     * @details 只声明 id 一列：类型的判据要单独落在 SQLite 的 INTEGER 亲和性上，
+     *          多带几列会把失败混成「列数对不上」，说不清是哪一条没拦住
      */
     struct TypeMismatchRow
     {
@@ -154,6 +160,11 @@ namespace
 // TableSchema 特化
 // ========================================================================
 
+/**
+ * @brief AccountRow 的映射：accounts 表，五个列与结构体字段逐一对应
+ * @details 主键写 id；特化必须出现在第一个 `Queryable<AccountRow>` 使用点之前——晚于使用点会按主模板
+ *          （列列表为空）实例化，编译期不报错，运行期才表现为「一行都没映射上」
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AccountRow>
 {
@@ -165,10 +176,14 @@ struct AsynGyanis::Database::Queryable::TableSchema<AccountRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief NameCountRow 的映射：同一张 accounts 表，投影换成「户名 + 该户名的行数」
+ * @details 列名写 "cnt" 对上 COUNT(*) AS cnt，于是「表达式列 + 别名」这条映射路径也被走到；
+ *          分组结果本没有主键，kPrimaryKey 填分组列只是为了给匹配逻辑一个可用的锚点
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<NameCountRow>
 {
-    // 分组结果仍然来自 accounts 表，只是投影换成了「户名 + 该户名的行数」
     static constexpr std::string_view kTableName = "accounts";
     static constexpr auto             kColumns   = std::tuple{
             Column(&NameCountRow::name, "name"),
@@ -177,10 +192,14 @@ struct AsynGyanis::Database::Queryable::TableSchema<NameCountRow>
     static constexpr std::string_view kPrimaryKey = "name";
 };
 
+/**
+ * @brief BrokenColumnRow 的映射：故意复用 accounts 表，但声明了表里没有的 missing_column
+ * @details 表存在、列不存在，因此引擎报的是列级错误而不是表级错误——判据据此确认实现查的是
+ *          「每一列在不在」，而不是只验表名
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<BrokenColumnRow>
 {
-    // 故意复用 accounts 表：表存在、但结构体声明了一个表里没有的列
     static constexpr std::string_view kTableName = "accounts";
     static constexpr auto             kColumns   = std::tuple{
             Column(&BrokenColumnRow::id, "id"),
@@ -189,6 +208,11 @@ struct AsynGyanis::Database::Queryable::TableSchema<BrokenColumnRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief TypeMismatchRow 的映射：把 INTEGER 的 accounts.id 映射到 std::string
+ * @details 只映射一列，是为了让失败原因只能是类型：若再多映射几列，「列数不一致」这类错误
+ *          会先报出来，把真正的类型不匹配掩盖掉
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<TypeMismatchRow>
 {
@@ -199,10 +223,14 @@ struct AsynGyanis::Database::Queryable::TableSchema<TypeMismatchRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief DuplicatedColumnNameRow 的映射：两个成员声明了同一个列名 name
+ * @details 结果集里出现两个同名列时，按名解析会让两个成员静默拿到同一个值；实现必须在映射阶段
+ *          就报错，否则数据是「读成功但悄悄错位」，比抛异常更难查
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<DuplicatedColumnNameRow>
 {
-    // 两个成员写同一个列名：结果集里若有两个同名列，按名解析会让二者落到同一列
     static constexpr std::string_view kTableName = "accounts";
     static constexpr auto             kColumns   = std::tuple{
             Column(&DuplicatedColumnNameRow::id, "id"),
@@ -212,10 +240,14 @@ struct AsynGyanis::Database::Queryable::TableSchema<DuplicatedColumnNameRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief SpacedIdentifierRow 的映射：表名与两个列名都含空格
+ * @details 漏加引号时 SQLite 报的是语法错误而不是缺列，判据因此能直接把矛头指向方言的引用逻辑；
+ *          若只让列名带空格、表名保持裸标识符，就测不出「整段引用」而不是「只处理列名」
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<SpacedIdentifierRow>
 {
-    // 表名与列名一律含空格：只有把标识符整段引用起来，SQLite 才会把它们当成名字而不是语法
     static constexpr std::string_view kTableName = "spaced accounts";
     static constexpr auto             kColumns   = std::tuple{
             Column(&SpacedIdentifierRow::id, "id"),
@@ -225,6 +257,11 @@ struct AsynGyanis::Database::Queryable::TableSchema<SpacedIdentifierRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief UnsignedCounterRow 的映射：无符号 64 位列，覆盖 int64 之内与之外两段取值
+ * @details 表名同样带空格，顺带再验一遍标识符引用；真正的重点是 sequence 这一列——
+ *          超过 int64 的取值必须明确失败，而不是悄悄换成另一个数
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<UnsignedCounterRow>
 {

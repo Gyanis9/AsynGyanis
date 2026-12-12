@@ -17,7 +17,13 @@ namespace AsynGyanis::Base
         /// 当前测试文件名，用于校验调用点采集结果
         constexpr std::string_view kTestFileName = "TestSourceLocation.cpp";
 
-        /** @brief 判断 C 字符串指针为空或指向空串 */
+        /**
+         * @brief 判断 C 字符串指针为空或指向空串
+         * @param text 待判定的 C 字符串，允许为 nullptr
+         * @return true 指针为空或首字节即为结束符
+         * @details 用例拿它比较两种「空」：默认构造留下的是 nullptr，字段构造传入 "" 得到的是非空指针，
+         *          两者对 strcmp 类断言都算空文本，只有都归到同一个判据里才能一并断言
+         */
         bool isEmptyText(const char *text)
         {
             return text == nullptr || text[0] == '\0';

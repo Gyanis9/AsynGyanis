@@ -37,14 +37,22 @@ namespace
     using AsynGyanis::Database::Queryable::Relation;
     using AsynGyanis::Database::Queryable::TableSchema;
 
-    /// 作者（多对一的「一」）
+    /**
+     * @brief 作者（多对一的「一」）
+     * @details 只登记 id 与 name 两列；关系方向由 RelationPost 的 author 成员单侧声明，这里不需要反向的
+     *          评论集合——一对多装载不会回写父行
+     */
     struct RelationAuthor
     {
         std::int64_t id;   ///< 主键
         std::string  name; ///< 姓名
     };
 
-    /// 评论（一对多的「多」）
+    /**
+     * @brief 评论（一对多的「多」）
+     * @details 外键 postId 在子表这一侧，因此子行才携带归属信息；note 是可空列，用来钉「投影里的 NULL
+     *          读成空 optional」与普通映射走同一条路，而不是靠特判
+     */
     struct RelationComment
     {
         std::int64_t               id;     ///< 主键
@@ -53,7 +61,11 @@ namespace
         std::optional<std::string> note;   ///< 可空的备注列：include 的投影要能与普通映射一样把 NULL 读成空值
     };
 
-    /// 帖子：两个关系成员都不进 kColumns（它们不是列），只进 kRelations
+    /**
+     * @brief 帖子：两个关系成员都不进 kColumns（它们不是列），只进 kRelations
+     * @details 若误把关系成员当列登记，SELECT 会去查一个不存在的列名；因此「成员存在但不登记为列」
+     *          这条边界必须钉住，否则装载代码会以为自己拿到了列
+     */
     struct RelationPost
     {
         std::int64_t                  id;       ///< 主键
@@ -63,7 +75,11 @@ namespace
         std::vector<RelationComment>  comments; ///< 装载结果：评论
     };
 
-    /// 外键列名拼错的多对一关系：外键列不在 kColumns 里
+    /**
+     * @brief 外键列名拼错的多对一关系：外键列不在 kColumns 里
+     * @details 装载要按外键列从子行上取父键，列名拼错后映射里查不到该列；用例确认这时是明确报错，
+     *          而不是装出一堆空 optional 让调用方以为「父行恰好不存在」
+     */
     struct MistypedRelationPost
     {
         std::int64_t                  id;       ///< 主键
@@ -72,7 +88,11 @@ namespace
         std::optional<RelationAuthor> author;   ///< 装载结果：作者
     };
 
-    /// 主键列没有登记在 kColumns 里的一对多关系：装载要靠它取父键
+    /**
+     * @brief 主键列没有登记在 kColumns 里的一对多关系：装载要靠它取父键
+     * @details 一对多装载要从每条子行读出父主键再分组；主键没登记就取不到键，用例确认这种情况下报错，
+     *          而不是把所有子行堆进同一组
+     */
     struct NoPrimaryKeyChildPost
     {
         std::int64_t                 id;       ///< 主键（列名不进 kColumns）
@@ -86,6 +106,7 @@ namespace
 // ========================================================================
 
 template<>
+/** @brief 被引用的一端：只登记 id 与 name 两列，没有反向关系 */
 struct AsynGyanis::Database::Queryable::TableSchema<RelationAuthor>
 {
     static constexpr std::string_view kTableName = "rel_authors";
@@ -97,6 +118,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<RelationAuthor>
 };
 
 template<>
+/** @brief 引用的一端：外键列 post_id 在本表，note 是可空列 */
 struct AsynGyanis::Database::Queryable::TableSchema<RelationComment>
 {
     static constexpr std::string_view kTableName = "rel_comments";
@@ -110,6 +132,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<RelationComment>
 };
 
 template<>
+/** @brief 同时声明一对多与多对一两条关系，方向由成员类型定 */
 struct AsynGyanis::Database::Queryable::TableSchema<RelationPost>
 {
     static constexpr std::string_view kTableName = "rel_posts";
@@ -129,6 +152,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<RelationPost>
 };
 
 template<>
+/** @brief 负例：kRelations 里的外键列名拼错，建装载器时就该拒绝 */
 struct AsynGyanis::Database::Queryable::TableSchema<MistypedRelationPost>
 {
     static constexpr std::string_view kTableName = "rel_posts_mistyped";
@@ -146,6 +170,7 @@ struct AsynGyanis::Database::Queryable::TableSchema<MistypedRelationPost>
 };
 
 template<>
+/** @brief 负例：父表主键列 id 没登记进 kColumns，装载时应被拒 */
 struct AsynGyanis::Database::Queryable::TableSchema<NoPrimaryKeyChildPost>
 {
     static constexpr std::string_view kTableName = "rel_posts_no_pk";
@@ -178,6 +203,9 @@ namespace
 
     /**
      * @brief 关系用例的夹具：内存库 + 两张主表 + 三行帖子（其中一行的作者不存在）
+     * @details 连接池上限设成 1：建表那条连接必须在块结束时归还，后面的 ORM 插入与查询才借得到；
+     *          上限调大就不会暴露「忘了归还」这种错。作者不存在的那行帖子用来钉「多对一装载成空 optional
+     *          而不是把整行丢掉」
      */
     class QueryableRelationsTest : public ::testing::Test
     {

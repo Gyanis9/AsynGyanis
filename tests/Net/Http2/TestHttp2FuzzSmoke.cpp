@@ -44,7 +44,10 @@ namespace AsynGyanis::Net
         constexpr int kHpackRoundTripRoundCount   = 400;
         constexpr int kHpackRandomBlockRoundCount = 400;
 
-        /// 自带种子的线性同余发生器：固定种子保证失败可复现
+        /**
+         * @brief 自带种子的线性同余发生器：固定种子保证失败可复现
+         * @details 用固定常数做 LCG（乘 6364136223846793005、加 1442695040888963407），只取状态高 32 位作输出；种子由用例给定，同一颗种子每次都能跑出同一串字节，模糊测试失败后可以直接复现。
+         */
         class DeterministicRandom
         {
         public:
@@ -65,7 +68,10 @@ namespace AsynGyanis::Net
                 return bound == 0 ? 0U : static_cast<std::size_t>(next()) % bound;
             }
 
-            /// @brief 取一个随机可见字节（不追求所有取值都出现，只求内容随机）
+            /**
+             * @brief 取一个随机可见字节（不追求所有取值都出现，只求内容随机）
+             * @return char 低 8 位上的随机字节
+             */
             [[nodiscard]] char nextByte() noexcept
             {
                 return static_cast<char>(next() & 0xFFU);

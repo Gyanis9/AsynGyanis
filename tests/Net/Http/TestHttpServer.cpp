@@ -82,6 +82,11 @@ namespace AsynGyanis::Net
                 writeTextFile(m_baseDirectory / "leak.txt", kLeakedFileContent);
             }
 
+            /**
+             * @brief 连同根外探针文件一起删掉整棵临时树
+             * @details 用 remove_all 而不是逐个删：链接/连接点会让目录树形状与建树时不同，逐个枚举容易漏；
+             *          error_code 版本吞掉失败——析构里抛异常会直接 terminate，残留目录交给系统临时区回收
+             */
             ~TemporaryStaticTree()
             {
                 std::error_code error;
@@ -147,7 +152,11 @@ namespace AsynGyanis::Net
                 return std::nullopt;
             }
 
-            /// 目录是否真的建起来了（建不起来时用例应当立即失败，而不是把「404」误读成「拦截成功」）
+            /**
+             * @brief 目录是否真的建起来了
+             * @return bool true 表示静态根是目录，且 hello.txt、根外 leak.txt 都是常规文件
+             * @details 建不起来时用例应当立即失败，而不是把「404」误读成「拦截成功」——两种失败在响应上长得一样
+             */
             [[nodiscard]] bool isReady() const
             {
                 std::error_code error;

@@ -38,6 +38,7 @@ namespace AsynGyanis::Base
         public:
             /**
              * @brief 记录格式化后的日志行
+             * @param event 待渲染并记录的日志事件
              * @details 重写 LogSink::write()：持锁保存 formatEvent() 结果，
              *          自身不做等级过滤（预筛由调用方 Logger 负责）。
              */
@@ -85,6 +86,7 @@ namespace AsynGyanis::Base
 
             /**
              * @brief 获取写入次数
+             * @return int 已记录的日志行数
              */
             [[nodiscard]] int writeCount() const
             {
@@ -94,6 +96,7 @@ namespace AsynGyanis::Base
 
             /**
              * @brief 获取刷新次数
+             * @return int flush() 被调用的累计次数
              */
             [[nodiscard]] int flushCount() const noexcept
             {
@@ -108,6 +111,8 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 带前缀标记的格式化器桩，用于区分当前生效的是哪一个实现
+         * @details 版式故意做得极简，判据只落在「前缀对不对」上：用例替换格式化器后
+         *          看新前缀是否出现，就能判定新实现有没有真的接管渲染
          */
         class MarkerFormatter final : public LogFormatter
         {
@@ -135,6 +140,9 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 阻塞格式化器的共享同步点与销毁标记
+         * @details 三个字段合起来给用例一对可等待的时序边：格式化器进 format() 后置 enteredPromise，
+         *          用例等 entered 再放 release；destroyed 记录析构是否已发生，用来验证
+         *          「旧格式化器在有读者攥着时不会被提前销毁」
          */
         struct FormatterLifetimeState
         {

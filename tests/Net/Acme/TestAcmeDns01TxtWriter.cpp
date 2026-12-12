@@ -207,7 +207,12 @@ namespace AsynGyanis::Net
     class AliyunDns01TxtWriterTest : public ::testing::Test
     {
     protected:
-        /// 一次动作的结果
+        /**
+         * @brief 一次动作的结果
+         * @details 用例只走两条「事前」出口——主域名解析排第一、凭据校验排第二，都发生在任何网络动作
+         *          之前——所以结果只留成败与失败文案两项：文案由 writer 自己给，用例断言的是它有没有
+         *          点名出错的那一项，成功时为空。
+         */
         struct Outcome
         {
             bool                       succeeded{false}; ///< 动作有没有报成功

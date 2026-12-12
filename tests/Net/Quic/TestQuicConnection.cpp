@@ -134,11 +134,21 @@ namespace AsynGyanis::Net
             AcceptedConnectionFixture(const AcceptedConnectionFixture &)            = delete;
             AcceptedConnectionFixture &operator=(const AcceptedConnectionFixture &) = delete;
 
+            /**
+             * @brief 取被测的那条已接受连接，供用例驱动收发
+             * @return 连接对象引用；调用前必须先用 accepted() 确认它建起来了，否则会解空指针
+             */
             [[nodiscard]] QuicConnection &connection() const
             {
                 return *m_connection;
             }
 
+            /**
+             * @brief 询问 accept() 是否真的交出了一条连接
+             * @details 夹具在构造时就跑完 accept()，客户端 Initial 不合规时这里会是 nullptr；用例先问
+             *          这一句再取 connection()，把「握手没被接受」和「接受后行为不对」分开。
+             * @return true 表示连接已建立
+             */
             [[nodiscard]] bool accepted() const noexcept
             {
                 return m_connection != nullptr;

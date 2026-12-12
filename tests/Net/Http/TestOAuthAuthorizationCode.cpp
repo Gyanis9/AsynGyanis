@@ -40,6 +40,12 @@ namespace AsynGyanis::Net
     {
         /**
          * @brief 最小令牌端点：记录收到的完整请求（头 + 体），响应按脚本逐条发放（最后一条重复）
+         * @details 记录的是原始字节而不是解析结果：授权码换令牌的用例要断言「服务端到底收到了什么」
+         *          （表单里的 client_secret、重定向 URI 是否与发出去的那次一致），解析一遍再比对会把解析器的
+         *          行为混进被测客户端的结论里。响应按构造时给的脚本逐条发；脚本用尽后重复最后一条，
+         *          好让「客户端第二次换令牌」这种用例不必再准备第二份脚本；脚本为空时回 500，用来观察
+         *          客户端怎么对待错误码。请求按 Content-Length 读满就停手，对端先关则由 recv 返回 0 收尾，
+         *          两种情况都把读到的原始字节原样留下。
          */
         class MiniTokenEndpoint
         {
@@ -49,6 +55,7 @@ namespace AsynGyanis::Net
             MiniTokenEndpoint(const MiniTokenEndpoint &)            = delete;
             MiniTokenEndpoint &operator=(const MiniTokenEndpoint &) = delete;
 
+            /// 置停止标志并 join 后台线程；监听套接字随线程退出一起收掉
             ~MiniTokenEndpoint()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -58,6 +65,10 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 起后台服务线程并等它报出监听端口
+             * @return 2 秒内拿到非零端口返回 true，否则 false
+             */
             [[nodiscard]] bool start()
             {
                 m_worker            = std::thread([this] { run(); });
@@ -230,7 +241,10 @@ namespace AsynGyanis::Net
             loop.run();
         }
 
-        /// 手拼一份「已发出的授权请求」：state 与 verifier 定死，换取路径因此可完全确定地复核
+        /**
+         * @brief 手拼一份「已发出的授权请求」：state 与 verifier 定死，换取路径因此可完全确定地复核
+         * @return state 与 verifier 已对齐的记录态请求，交给 exchangeCode 用
+         */
         [[nodiscard]] OAuthAuthorizationRequest makeRecordedRequest()
         {
             return OAuthAuthorizationRequest{.url = "https://auth.example/authorize?state=st-1", .state = "st-1", .verifier = "verifier-1"};

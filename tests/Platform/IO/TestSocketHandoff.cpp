@@ -187,10 +187,18 @@ namespace AsynGyanis::Platform
 #endif
         }
 
-        /// 本轮用过的描述符，析构时统一关掉
+        /**
+         * @brief 本轮用过的描述符，析构时统一关掉
+         * @details 只登记非负值；登记后不要再自己关——重复关闭会误关别处刚复用的同一个号，
+         *          而这类碰撞在测试里表现为随机失败而非崩溃，最难查
+         */
         class DescriptorCleanup
         {
         public:
+            /**
+             * @brief 登记一个待关闭的描述符（负值忽略）
+             * @param descriptor 交给本对象接管的描述符
+             */
             void add(const int descriptor) noexcept
             {
                 if (descriptor >= 0)
@@ -199,6 +207,9 @@ namespace AsynGyanis::Platform
                 }
             }
 
+            /**
+             * @brief 按登记顺序关闭全部描述符
+             */
             ~DescriptorCleanup()
             {
                 for (const int descriptor: m_descriptors)

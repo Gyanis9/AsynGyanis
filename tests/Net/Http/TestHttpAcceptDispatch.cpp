@@ -27,14 +27,23 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 独立线程上跑一个事件循环
+         * @details 把 EventLoop 整个搬到自己的线程：accept 分发用例要量的就是「连接被分到哪个线程」，
+         *          主线程自己跑循环会让所有连接看起来都落在同一个线程上。线程在构造时启动、析构时
+         *          stopAndJoin，因此用例里每个 WorkerLoop 对象的生命周期就是那一路工作线程的存活区间。
          */
         class WorkerLoop
         {
         public:
+            /**
+             * @brief 构造即起线程：工作循环就在这条线程上 run()，直到析构叫停
+             */
             WorkerLoop() : m_thread([this]() { m_loop.run(); })
             {
             }
 
+            /**
+             * @brief 析构叫停循环并等工作线程退出，线程不会活过对象
+             */
             ~WorkerLoop()
             {
                 stopAndJoin();

@@ -121,6 +121,12 @@ namespace AsynGyanis::Net
         class RunningPeer
         {
         public:
+            /**
+             * @brief 按形态起对端：先 bind 服务（内核挑号），再起循环线程，最后等到两侧都进入服务再置就绪
+             * @details 就绪标志在构造函数里就落定，用例拿到对象时不必再等；起不来不抛异常，只把
+             *          awaitRunning() 留成 false，由用例报成「对端没起来」。
+             * @param shape 对端形态：只有 h3，或 HTTPS + 同号 UDP 组成的黑洞
+             */
             explicit RunningPeer(const PeerShape shape)
             {
                 if (shape == PeerShape::Http3Only)
@@ -134,6 +140,11 @@ namespace AsynGyanis::Net
                 m_isReady.store(waitForBothUp(shape), std::memory_order_release);
             }
 
+            /**
+             * @brief 收口对端：先停 QUIC 侧，再停循环线程，最后才关 HTTPS 侧
+             * @details 次序跟着两份既有夹具走——QUIC 必须在循环停之前停，HTTPS 必须在循环线程 join
+             *          之后关，否则会用到已经停下来的循环。
+             */
             ~RunningPeer()
             {
                 // 次序按两份既有夹具各自的口径：QUIC 侧在循环停之前收口，
@@ -162,7 +173,10 @@ namespace AsynGyanis::Net
                 return m_port;
             }
 
-            /// 对端是否已进入各自的服务循环（构造里已经等过，这里只把结论交出来）
+            /**
+             * @brief 对端是否已进入各自的服务循环（构造里已经等过，这里只把结论交出来）
+             * @return bool 构造时等到的结论，true 表示两端都已在接连接
+             */
             [[nodiscard]] bool awaitRunning() const
             {
                 return m_isReady.load(std::memory_order_acquire);
@@ -172,6 +186,7 @@ namespace AsynGyanis::Net
              * @brief 黑洞形态那把 UDP 有没有真占住号
              * @details 单独问而不是并进 `awaitRunning()`：占不住是「本例的前提没构造出来」，
              *          报成「对端没起来」会把人引去查服务端，而该查的是这台机上谁的 UDP 号撞上了。
+             * @return bool 黑洞 UDP 确实占住端口时 true
              */
             [[nodiscard]] bool udpHeld() const noexcept
             {
@@ -282,7 +297,11 @@ namespace AsynGyanis::Net
             std::thread                             m_loopThread;
         };
 
-        /// 一个带池的客户端走完一串请求之后的结论
+        /**
+         * @brief 一个带池的客户端走完一串请求之后的结论
+         * @details 状态码、正文、耗时都按请求下标对齐，逐条比对就能看出哪一条走了哪条链路；
+         *          链路计数单独记「收口前后」两笔，用来分辨「链路被复用」与「链路被丢弃」。
+         */
         struct Http3ClientRunOutcome
         {
             std::vector<int>                       statusCodes;         ///< 每条请求的状态码；0 表示这条失败
@@ -377,7 +396,13 @@ namespace AsynGyanis::Net
             return "https://127.0.0.1:" + std::to_string(port) + std::string{kHugeRoutePath};
         }
 
-        /// 「h3 上挂接收口」这一趟的结论
+        /**
+         * @brief 「h3 上挂接收口」这一趟的结论
+         * @details 与服务端「先发头再分批发正文」的写法对齐：接收口每拿到一批就按到达顺序留一条记录，
+         *           用例据此断言分批边界与顺序，而不是只看拼起来的正文。returnedBody 用来证明正文确实
+         *           交给了接收口（应为空），followUpBody 是收口之后再发一条普通请求的正文——读它就等于
+         *           问「收口之后谁在答」，能区分「服务端没发完」和「客户端还没收口」这两种失败。
+         */
         struct Http3StreamingRunOutcome
         {
             std::vector<std::string> batches;           ///< 接收口每次拿到的那一批，按交付顺序

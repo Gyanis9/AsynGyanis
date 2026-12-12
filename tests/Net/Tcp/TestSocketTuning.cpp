@@ -180,7 +180,11 @@ namespace AsynGyanis::Net
          */
         using AsynGyanis::Core::TestSupport::EventLoopThread;
 
-        /// 一次接受尝试的结果槽
+        /**
+         * @brief 一次接受尝试的结果槽
+         * @details completed 用 release 发布、读侧 acquire 配对：驱动协程先写完 acceptedSockets 再置位，
+         *          因此看到 completed 就等于列表已可见；这个顺序是本槽唯一的约定
+         */
         struct AcceptOutcome
         {
             std::vector<Core::AsyncSocket> acceptedSockets;  ///< 已接受的连接
@@ -227,6 +231,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 回环客户端：连上监听端口即可（不发送数据）
+         * @details 构造即连，失败把描述符置为 kInvalid 而不抛——用例只关心连没连上；析构兜底关闭，
+         *          因此禁止拷贝，避免两个对象关同一个号
          */
         class LoopbackClient
         {
@@ -251,6 +257,9 @@ namespace AsynGyanis::Net
                 }
             }
 
+            /**
+             * @brief 关掉连接描述符；已是 kInvalid 时为空操作
+             */
             ~LoopbackClient()
             {
                 if (Platform::FileDescriptor::isValid(m_descriptor))
@@ -263,6 +272,10 @@ namespace AsynGyanis::Net
 
             LoopbackClient &operator=(const LoopbackClient &) = delete;
 
+            /**
+             * @brief 连接是否在本对象里建立成功
+             * @return bool 描述符有效即为 true
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return Platform::FileDescriptor::isValid(m_descriptor);

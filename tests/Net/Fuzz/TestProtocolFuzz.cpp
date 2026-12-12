@@ -165,6 +165,7 @@ namespace AsynGyanis::Net::Fuzz
          * @brief 对某个目标跑截断矩阵：合法输入的每一个前缀都必须「可解或还要数据」，不得崩、不得产出半截帧
          * @details 增量解码器的历史缺陷集中在截断点上（切在掩码键中间、帧头中间、长度域中间），
          *          前缀是打中这些位置最经济的方式
+         * @param target 要跑截断矩阵的模糊目标，决定取哪一份合法输入样本做前缀族
          */
         void runTruncationMatrix(const Target target)
         {

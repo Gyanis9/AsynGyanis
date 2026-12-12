@@ -103,6 +103,10 @@ namespace AsynGyanis::TestSupport
     std::atomic<std::uint64_t> allocationCount{0};
     std::atomic<std::uint64_t> allocationBytes{0};
 
+    /**
+     * @brief 把逐档分配直方图清零
+     * @details 逐桶 relaxed 置 0：本函数只在用例之间清场，旧量若留着，下一条用例读「这条路径分配了几次」时会算进别人的数。
+     */
     void resetAllocationHistogram() noexcept
     {
         for (auto &bucket: allocationHistogram)
@@ -111,6 +115,11 @@ namespace AsynGyanis::TestSupport
         }
     }
 
+    /**
+     * @brief 拷一份当前直方图
+     * @details 逐桶 relaxed 读一次再拷进返回值：用例拿到的是一份与计数器脱钩的快照，之后发生的分配不会改掉已取到的数字。
+     * @return AllocationHistogram 与计数器脱钩的一份逐档计数
+     */
     AllocationHistogram snapshotAllocationHistogram() noexcept
     {
         AllocationHistogram snapshot{};
@@ -121,12 +130,21 @@ namespace AsynGyanis::TestSupport
         return snapshot;
     }
 
+    /**
+     * @brief 开始记录本线程的分配轨迹
+     * @details 先清计数再开标志：不清就会把上一次没取走的记录算进这一段；标志只对本线程生效，别的线程的分配不会被收进来。
+     */
     void beginAllocationTrace() noexcept
     {
         threadTraceCount = 0U;
         threadTraceIsOn  = true;
     }
 
+    /**
+     * @brief 结束记录并交回这一段轨迹
+     * @details 先关标志再拷记录，最后清零计数：关标志之后不会再追加，拷贝期间数组是静的；清零保证下一次 begin 拿到干净起点。
+     * @return AllocationTraceSnapshot 这一段记下的条数与记录本身
+     */
     AllocationTraceSnapshot endAllocationTrace() noexcept
     {
         threadTraceIsOn = false;
@@ -146,6 +164,10 @@ namespace AsynGyanis::TestSupport
         return injectedFailureCount.load(std::memory_order_relaxed);
     }
 
+    /**
+     * @brief 把「失败注入还剩几次」清零
+     * @details 只清计数、不动别的注入状态：注入按次计数，用例之间不清的话，上一轮没用完的次数会落进下一轮第一条用例里。
+     */
     void resetInjectedAllocationFailureCount() noexcept
     {
         injectedFailureCount.store(0U, std::memory_order_relaxed);
@@ -236,6 +258,9 @@ namespace AsynGyanis::TestSupport
     return std::malloc(size == 0U ? 1U : size);
 }
 
+/**
+ * @brief 替换全局释放器：与上面的 operator new 配对，一律走 std::free
+ */
 void operator delete(void *pointer) noexcept
 {
     std::free(pointer);
@@ -246,6 +271,9 @@ void operator delete(void *pointer, const std::size_t) noexcept
     std::free(pointer);
 }
 
+/**
+ * @brief 数组版的全局释放器：同样交回 std::free，保持与自定义 operator new[] 配对
+ */
 void operator delete[](void *pointer) noexcept
 {
     std::free(pointer);

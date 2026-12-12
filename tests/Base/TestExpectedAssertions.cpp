@@ -22,6 +22,8 @@ namespace
 
     /**
      * @brief 「类别 + 中文文案」这一档载荷的替身，形状与 QuicDecodeError 同构
+     * @details 刻意不写构造函数与比较运算符：断言辅助函数要验证的是「怎么比」，形状本身保持聚合初始化的朴素样子，
+     *          这样才能确认 startsWithText / containsText 在真实诊断载荷上够用，而不是被替身自己的便利接口兜住
      */
     struct TwoPartFailure
     {

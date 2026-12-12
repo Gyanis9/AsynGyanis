@@ -25,7 +25,13 @@ namespace
     using AsynGyanis::Net::kHttpLatencyBucketCount;
     using AsynGyanis::Net::OtlpMetricsBatch;
 
-    /// 造一份各字段都非零的统计快照（错误路径也全开，好让映射的每条都落地）
+    /**
+     * @brief 造一份各字段都非零的统计快照
+     * @details 错误路径那几笔（坏请求、超时收口、写中断、WebSocket 协议错与对端关闭）也一律打开：
+     *          映射里「有值才输出」的分支只认非零，留一份全零快照的话这些分支根本走不到。
+     *          数字本身没有业务含义，读得出量级即可。
+     * @return 各字段非零的服务端统计快照
+     */
     HttpServerStats makePopulatedStats()
     {
         HttpServerStats stats;

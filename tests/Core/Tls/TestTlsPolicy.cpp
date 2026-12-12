@@ -37,10 +37,20 @@ namespace AsynGyanis::Core
         class RawContext
         {
         public:
+            /**
+             * @brief 新建一个裸上下文，只挑服务端/客户端方法
+             * @param isServer true 用 TLS_server_method，false 用 TLS_client_method
+             * @details 构造失败时 m_context 留 nullptr 而不在此断言：本夹具同时用于验证「策略施加到空上下文」
+             *          这条失败路径，构造期直接断言会把那条用例挡在门外
+             */
             explicit RawContext(const bool isServer = true) : m_context(SSL_CTX_new(isServer ? TLS_server_method() : TLS_client_method()))
             {
             }
 
+            /**
+             * @brief 释放本夹具独占的上下文
+             * @details 只在非空时调 SSL_CTX_free——构造失败的实例同样会走到这里，空指针释放是未定义行为
+             */
             ~RawContext()
             {
                 if (m_context != nullptr)
@@ -52,6 +62,10 @@ namespace AsynGyanis::Core
             RawContext(const RawContext &)            = delete;
             RawContext &operator=(const RawContext &) = delete;
 
+            /**
+             * @brief 交出裸指针，供被测策略直接施加
+             * @return SSL_CTX* 本夹具独占的上下文；构造失败时为 nullptr
+             */
             [[nodiscard]] SSL_CTX *get() const noexcept
             {
                 return m_context;

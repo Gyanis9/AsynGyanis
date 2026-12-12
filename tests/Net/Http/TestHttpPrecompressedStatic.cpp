@@ -55,6 +55,12 @@ namespace AsynGyanis::Net
         class TemporaryVariantTree
         {
         public:
+            /**
+             * @brief 造树：写 app.js 与 .br/.zst/.gz 三份副本，再补两条「不该被当成变体」的迷惑条目
+             * @details 迷惑条目是这棵树的重点：archive.tar.gz 没有 archive.tar 基名、ghost.js.br 没有 ghost.js 基名，
+             *          请求它们时必须各按自己的规则处理，而不是因为旁边有预压缩副本就被当成某个基名的变体。
+             *          构造失败直接抛，避免后续用例对着半棵树做断言。
+             */
             TemporaryVariantTree()
             {
                 static std::atomic<unsigned int> sequenceCounter{0};
@@ -84,6 +90,11 @@ namespace AsynGyanis::Net
                 writeBytes(m_baseDirectory / "ghost.js.br", m_brotli);
             }
 
+            /**
+             * @brief 删整棵树；remove_all 的错误码刻意不检查
+             * @details 析构不该抛：用例已经在断言里失败时再抛会把真正的失败原因盖掉，残留目录由下次同盐值碰撞之外
+             *          的临时目录清理兜底。
+             */
             ~TemporaryVariantTree()
             {
                 std::error_code error;
@@ -543,6 +554,11 @@ namespace AsynGyanis::Net
         class TemporaryDictionaryTree
         {
         public:
+            /**
+             * @brief 造字典树：app.js 加 .zst 与 .dcz 两份副本，另放一份 app.dict 供服务端与客户端共用
+             * @details .dcz 的字节刻意不是真 zstd——本用例判的是「发的是磁盘上哪一份文件」，正文能否解开不参与判据，
+             *          只要与另外两份都不同即可区分。字典字节两端取同一份常量，才谈得上「从同一份字节出发」。
+             */
             TemporaryDictionaryTree()
             {
                 static std::atomic<unsigned int> sequenceCounter{0};
@@ -570,6 +586,10 @@ namespace AsynGyanis::Net
                 writeBytes(m_baseDirectory / "app.dict", m_dictionary);
             }
 
+            /**
+             * @brief 删字典树；与变体树同口径，析构不因清理失败而抛
+             * @details 用例断言失败时析构中的异常会掩盖原始失败点，因此 remove_all 的错误码被丢弃。
+             */
             ~TemporaryDictionaryTree()
             {
                 std::error_code error;

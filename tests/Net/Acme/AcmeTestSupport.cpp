@@ -27,7 +27,10 @@ namespace AsynGyanis::Net::TestSupport
 {
     namespace
     {
-        /// OpenSSL 通用分配的释放器（i2d 一类函数交回的缓冲归 OpenSSL 管）
+        /**
+         * @brief OpenSSL 通用分配的释放器（i2d 一类函数交回的缓冲归 OpenSSL 管）
+         * @details i2d_* 类函数交回的是 OPENSSL_malloc 分配的缓冲，归库管：只能用 OPENSSL_free 放，delete 会让两套分配器错位。
+         */
         struct OpenSslMemoryDeleter
         {
             void operator()(void *pointer) const noexcept
@@ -36,7 +39,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// X509_REQ 的释放器
+        /**
+         * @brief X509_REQ 的释放器
+         * @details 释放器把 unique_ptr 的销毁动作接到库的引用计数上，而不是 delete：OpenSSL 结构体是不透明指针，sizeof 在调用侧不成立。
+         */
         struct RequestDeleter
         {
             void operator()(X509_REQ *request) const noexcept
@@ -45,7 +51,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// X509 的释放器
+        /**
+         * @brief X509 的释放器
+         * @details 证书对象按库的引用计数释放；测试里多处取出同一张证书，用 delete 会与库内部的计数脱钩。
+         */
         struct CertificateDeleter
         {
             void operator()(X509 *certificate) const noexcept
@@ -54,7 +63,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// 扩展列表的释放器：X509_REQ_get_extensions 交回的是复制出来的一叠，必须逐个放掉
+        /**
+         * @brief 扩展列表的释放器
+         * @details X509_REQ_get_extensions 交回的是深拷贝出的 STACK_OF，因此必须 pop_free 逐个放元素再放栈本身；只放栈会漏掉每个 X509_EXTENSION。
+         */
         struct ExtensionStackDeleter
         {
             void operator()(STACK_OF(X509_EXTENSION) * extensions) const noexcept
@@ -63,7 +75,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// SAN 条目列表的释放器
+        /**
+         * @brief SAN 条目列表的释放器
+         * @details 同上按栈语义释放：GENERAL_NAMES 里的每个 GENERAL_NAME 是独立分配，pop_free 才不漏。
+         */
         struct GeneralNameStackDeleter
         {
             void operator()(GENERAL_NAMES *names) const noexcept
@@ -72,7 +87,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// BIGNUM 的释放器
+        /**
+         * @brief BIGNUM 的释放器
+         * @details BIGNUM 是库内分配的对象；测试只用它比对签名整数，销毁必须交回 BN_free。
+         */
         struct BignumDeleter
         {
             void operator()(BIGNUM *value) const noexcept
@@ -81,7 +99,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// ECDSA 签名值的释放器
+        /**
+         * @brief ECDSA 签名值的释放器
+         * @details ECDSA_SIG 内部还持有两个 BIGNUM，只有 ECDSA_SIG_free 会把它们一并放掉，delete 会漏。
+         */
         struct SignatureValueDeleter
         {
             void operator()(ECDSA_SIG *value) const noexcept
@@ -90,7 +111,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// EVP_MD_CTX 的释放器
+        /**
+         * @brief EVP_MD_CTX 的释放器
+         * @details 摘要在 EVP_MD_CTX 里持有堆上的实现状态，EVP_MD_CTX_free 才会连同内部状态一起收干净。
+         */
         struct MessageContextDeleter
         {
             void operator()(EVP_MD_CTX *context) const noexcept
@@ -99,7 +123,10 @@ namespace AsynGyanis::Net::TestSupport
             }
         };
 
-        /// 内存 BIO 的释放器
+        /**
+         * @brief 内存 BIO 的释放器
+         * @details BIO_free 会连同其内部缓冲一起释放；内存 BIO 里的内容在 free 之后不再可读，所以取值必须在使用期内完成。
+         */
         struct BioDeleter
         {
             void operator()(BIO *bio) const noexcept

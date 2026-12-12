@@ -14,6 +14,9 @@ namespace AsynGyanis::Net
     {
         /**
          * @brief 记录消费回调收到的每一次报量，便于逐次断言
+         * @details 每次归还都按序 push_back 一条，用例直接按下标断言第几次交付报了多
+         *          少字节；用累积列表而不是单个计数器，是因为「重复丢弃不得再报」这条
+         *          契约只有保留历史序列后才能与「窗口总量相等」区分开。
          */
         struct ConsumeRecord
         {

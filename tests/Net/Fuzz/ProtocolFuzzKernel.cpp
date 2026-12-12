@@ -54,6 +54,10 @@ namespace AsynGyanis::Net::Fuzz
 
         /**
          * @brief 一次驱动得到的可观测量：产出的帧序列 + 终态 + 总消费量
+         * @details 同一段输入会按两种切片方式各跑一遍，比较两个 RunTrace 是否等价，
+         *          就是增量解析的等价性断言；字段刻意只留可比对的纯值，不含解码器内部状态。
+         *          consumedByteCount 单独记，是因为「消费量不推进」比「产出帧不对」更早
+         *          暴露解码器违约，能直接区分卡死与重复消费。
          */
         struct RunTrace
         {

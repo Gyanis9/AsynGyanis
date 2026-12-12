@@ -41,7 +41,10 @@ namespace AsynGyanis::Core
         using Base::Logger;
         using Base::LogLevel;
 
-        /// 子进程的记录：现场文本与退出状态从管道/状态码带回来
+        /**
+         * @brief 子进程的记录：现场文本与退出状态从管道/状态码带回来
+         * @details stderr 全文与 waitpid 的原始状态字分开收：现场看文本，进程怎么死看状态字，用例据此分辨「处理器写了现场但没退出」和「根本没写成」。
+         */
         struct ChildCrashOutcome
         {
             std::string standardErrorText; ///< 子进程 stderr 上的全部输出（现场的落点）

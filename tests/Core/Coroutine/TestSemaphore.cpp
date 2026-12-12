@@ -38,6 +38,10 @@ namespace AsynGyanis::Core
         class SuspendGate
         {
         public:
+            /**
+             * @brief 恒不立即完成：任何 await 都会先挂起，把恢复权交给 open()
+             * @return 恒为 false（本门从不走快速通道）
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return false;
@@ -48,6 +52,9 @@ namespace AsynGyanis::Core
                 m_handle = handle;
             }
 
+            /**
+             * @brief 恢复时不产出任何值：本门只用来卡住时机，不携带结果
+             */
             void await_resume() const noexcept
             {
             }
@@ -67,6 +74,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一组等待者共同的观察账
+         * @details 分两本：拿到许可的、没拿到的。两者分开记，才能断言「该醒的都醒了」
+         *          与「不该醒的一个都没醒」，只记一边会把超发和少发混成同一种失败
          */
         struct Observation
         {
@@ -129,6 +138,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 把协程投进本地就绪队列（投完不跑，跑哪一拍由用例决定）
+         * @param loop 投递到的本地事件循环
+         * @param task 待投递的协程；只排进队列，执行时机由后续 runOne 决定
          */
         void submit(EventLoop &loop, Task<void> &task)
         {

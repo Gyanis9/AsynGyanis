@@ -207,14 +207,23 @@ namespace AsynGyanis::Database
          *          因此建表语句会同时用到 BIGINT、TEXT、DOUBLE PRECISION 与 BOOLEAN
          *          （PostgreSQL 是三个引擎里唯一有真布尔类型的，布尔列的文本形态是 't'/'f'）。
          */
-        /// 十进制金额用例的行：表由 SchemaMigrator 按本映射建（PostgreSQL 落不带限定的 NUMERIC）
+        /**
+         * @brief 十进制金额用例的行：表由 SchemaMigrator 按本映射建（PostgreSQL 落不带限定的 NUMERIC）
+         * @details 金额列声明为 Decimal，方言把它写成不带精度限定的 NUMERIC：PostgreSQL 的 NUMERIC
+         * 存十进制字面量而不落二进制浮点，因此判据可以卡在「每一位与标度都原样交回」上。
+         */
         struct IntegrationDecimalRow
         {
             std::int64_t                  id;     ///< 主键
             AsynGyanis::Database::Decimal amount; ///< 金额列：走 Decimal 一档
         };
 
-        /// 日期时间用例的行：表由 SchemaMigrator 按本映射建（TIMESTAMPTZ + TIMESTAMP(6)）
+        /**
+         * @brief 日期时间用例的行：表由 SchemaMigrator 按本映射建（TIMESTAMPTZ + TIMESTAMP(6)）
+         * @details 两列刻意选成一对对照：bookedAt 落 TIMESTAMPTZ（记住瞬时、按会话时区显示），
+         * localAt 落 TIMESTAMP(6)（只记墙上时间，换会话时区不跟着平移）。同一行里放两种语义，
+         * 「哪一列保住了瞬时」才有一条可对照的判据。
+         */
         struct IntegrationTemporalRow
         {
             std::int64_t                        id;       ///< 主键
@@ -222,6 +231,12 @@ namespace AsynGyanis::Database
             AsynGyanis::Database::LocalDateTime localAt;  ///< 墙上时间
         };
 
+        /**
+         * @brief 迁移用例的行：覆盖 SchemaMigrator 要处理的可空文本、浮点与布尔分支
+         * @details note 是可空列，建表时要落成不带 NOT NULL 的 TEXT；active 落的是 PostgreSQL 唯一的
+         * 真布尔类型，读写走 't'/'f' 文本形态而不是 0/1。加列用例靠这条行型证明「新增列必须可空、
+         * 旧行读回来是空值」这一点在真库上也成立。
+         */
         struct IntegrationMigratedRow
         {
             std::int64_t               id;      ///< 主键（BIGINT NOT NULL PRIMARY KEY）
@@ -262,6 +277,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 事务用例表结构体：只经由 Queryable(Transaction&) 使用
+         * @details 只经 Queryable(Transaction&) 使用：表名只能是编译期常量，因此本行型固定绑到「提交可见」
+         *          用例的表，其余事务用例各自建表、走 insertTransactionRow() 的原始参数化语句写入。
          */
         struct IntegrationTransactionRow
         {
@@ -296,6 +313,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 「UP 到一半失败」用例的探针行型：第一步建表用的就是它
+         * @details 第一步建表用的就是它：迁移在第二步失败，回退时要靠这张表还在不在，判断
+         *          「已执行过的那一步有没有被留下」，因此行型必须能被 SchemaMigrator 单独建出来。
          */
         struct IntegrationHalfFailedMigrationRow
         {
@@ -305,6 +324,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 种子幂等用例的行型：显式给主键（幂等键就是它），表由迁移建出来
+         * @details 主键由用例显式给出，幂等键就是它：种子重复应用时判据是「同样的 id 不会多出一行」，
+         *          而不是「新拿到的 id 与旧的不同」——后者在自增表上永远成立，等于没有判据。
          */
         struct IntegrationSeedRow
         {
@@ -314,6 +335,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 大小写补列用例的行型：表里已有 "NAME"，schema 要的是 name，两者在 PostgreSQL 是不同列
+         * @details PostgreSQL 里加引号的 "NAME" 与不加引号的 name 是两个不同列，补列逻辑若按大小写不敏感
+         *          处理就会以为列已存在而不补。name 声明成可空，是因为新增列在已有行上没有值可填。
          */
         struct IntegrationCaseColumnRow
         {
@@ -323,6 +346,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 乐观锁用例的行：版本列声明进 TableSchema 之后，update() 的 WHERE 会带上它
+         * @details version 声明进 TableSchema 的版本列之后，update() 生成的 WHERE 会带上它；
+         *          两路会话先后写同一行时，后到的那条应当影响 0 行而不是覆盖。
          */
         struct IntegrationVersionedRow
         {
@@ -331,14 +356,22 @@ namespace AsynGyanis::Database
             std::int64_t version; ///< 版本列（每次成功更新由服务端加一）
         };
 
-        /// @brief 关系装载用例：作者（多对一的「一」）
+        /**
+         * @brief 关系装载用例：作者（多对一的「一」）
+         * @details 只声明列、不进关系清单：它被帖子以 optional 单值装载，装载方向由帖子那一侧的
+         * Relation(&IntegrationRelationPost::author, "author_id") 决定。
+         */
         struct IntegrationRelationAuthor
         {
             std::int64_t id;   ///< 主键
             std::string  name; ///< 姓名
         };
 
-        /// @brief 关系装载用例：评论（一对多的「多」，外键在子表这一侧）
+        /**
+         * @brief 关系装载用例：评论（一对多的「多」，外键在子表这一侧）
+         * @details postId 是外键列，既进 kColumns 也进帖子的 Relation；装载成 vector 时按这条外键
+         * 逐行查回来，因此判据可以卡在「顺序与条数」上。
+         */
         struct IntegrationRelationComment
         {
             std::int64_t id;     ///< 主键
@@ -348,6 +381,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 关系装载用例：帖子（两个关系成员不进 kColumns，只进 kRelations）
+         * @details author 与 comments 只进 kRelations、不进 kColumns：它们不是本表的列，而是装载结果。
+         *          authorId 才进列清单——装载时它就是那条 Relation 的本地键，两个成员不能互相顶替。
          */
         struct IntegrationRelationPost
         {
@@ -360,6 +395,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 生成键回读用例：主键由服务端 identity 生成，插入时不带它
+         * @details 主键声明成自增后就不进 INSERT 列清单，由服务端 identity 生成、经 RETURNING 回读；
+         *          name 用来把回读到的号认回自己那一行——否则「读回来的号属于谁」无从判断。
          */
         struct IntegrationGeneratedKeyRow
         {
@@ -369,6 +406,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 生成键回读用例：主键由调用方给出（表上没有 identity）
+         * @details 表上没有 identity，主键由调用方写进语句里；与自增档共用同一套回读路径，
+         *          两档一起才分得开「回读逻辑对」与「碰巧由服务端生成」这两件事。
          */
         struct IntegrationExplicitKeyRow
         {
@@ -382,6 +421,12 @@ namespace AsynGyanis::Database
     // TableSchema 特化：把结构体注册到各自的表
     // ========================================================================
 
+    /**
+     * @brief 把 IntegrationGeneratedKeyRow 注册到 kGeneratedKeyTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 主键声明自增（kIsAutoIncrementPrimaryKey），因此 id 不进 INSERT 列清单。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationGeneratedKeyRow>
     {
@@ -394,6 +439,12 @@ namespace AsynGyanis::Database
         static constexpr bool             kIsAutoIncrementPrimaryKey = true;
     };
 
+    /**
+     * @brief 把 IntegrationExplicitKeyRow 注册到 kExplicitKeyTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 表上没有 identity，id 由调用方给出并照常进 INSERT 列清单。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationExplicitKeyRow>
     {
@@ -405,6 +456,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationDecimalRow 注册到 kDecimalTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details amount 声明为 Decimal，方言把它落成不带限定的 NUMERIC。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationDecimalRow>
     {
@@ -416,6 +473,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationTemporalRow 注册到 kTemporalTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details bookedAt 落 TIMESTAMPTZ、localAt 落 TIMESTAMP(6)：一行里同时摆两种时间语义。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationTemporalRow>
     {
@@ -428,6 +491,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationPgBinaryRow 注册到 kBinaryTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details payload 落 BYTEA，label 是同表里的文本对照列。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationPgBinaryRow>
     {
@@ -440,6 +509,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationMigratedRow 注册到 kMigratedTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 五列覆盖 SchemaMigrator 要映射的整型、文本、可空文本、浮点与布尔分支。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationMigratedRow>
     {
@@ -453,6 +528,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationNumericRow 注册到 kNumericTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details sequence 是无符号 64 位，方言把它落成 NUMERIC(20)；驱动侧映射成字符串，因此不按 ORM 读回。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationNumericRow>
     {
@@ -464,6 +545,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationTransactionRow 注册到 kTransactionCommitTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 固定绑到「提交可见」那张表，其余事务用例各建各的表、走直连语句写入。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationTransactionRow>
     {
@@ -478,6 +565,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationBudgetRow 注册到 kTransactionBudgetTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 预算透传只在经 Queryable 的语句上发生，因此必须单起行型走 ORM。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationBudgetRow>
     {
@@ -492,6 +585,13 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationVersionedMigrationRow 注册到 kVersionedTableName
+     * @details
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 只含主键与文本列，专供「应用-回退-再应用」的判据。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationVersionedMigrationRow>
     {
@@ -503,6 +603,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationHalfFailedMigrationRow 注册到 kHalfFailedMigrationTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 第一步建表用的就是它，第二步失败后靠这张表还在不在判半执行状态。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationHalfFailedMigrationRow>
     {
@@ -514,6 +620,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationSeedRow 注册到 kSeedTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 主键由用例显式给出，幂等键就是它。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationSeedRow>
     {
@@ -525,6 +637,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationCaseColumnRow 注册到 kCaseColumnTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details name 是可空列，用来验证「加引号的 \"NAME\" 与不加引号的 name 是两列」。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationCaseColumnRow>
     {
@@ -536,6 +654,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationVersionedRow 注册到 kVersionedLockTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details version 声明成版本列（kVersionColumn），update() 的 WHERE 会带上它。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationVersionedRow>
     {
@@ -549,6 +673,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kVersionColumn = "version";
     };
 
+    /**
+     * @brief 把 IntegrationRelationAuthor 注册到 kRelationAuthorTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 只声明列：作者是被装载的那一侧，装载方向由帖子的 Relation 决定。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationRelationAuthor>
     {
@@ -560,6 +690,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationRelationComment 注册到 kRelationCommentTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details postId 既是外键列也进帖子的 Relation，装载成 vector 时按它逐行查回。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationRelationComment>
     {
@@ -572,6 +708,12 @@ namespace AsynGyanis::Database
         static constexpr std::string_view kPrimaryKey = "id";
     };
 
+    /**
+     * @brief 把 IntegrationRelationPost 注册到 kRelationPostTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details author 与 comments 只进 kRelations、不进 kColumns：它们是装载结果，不是本表的列。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationRelationPost>
     {
@@ -1620,6 +1762,8 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 冲突处置用例的结构体：主键 + 业务列
+         * @details 只留主键与业务列：冲突处置的判据是「冲突键（主键）撞上之后走哪条尾子句」，
+         *          Ignore / Replace / Fail 三档都在这一张表上跑，因此不能有多余的列干扰 ON CONFLICT 的列清单。
          */
         struct IntegrationConflictRow
         {
@@ -1628,6 +1772,12 @@ namespace AsynGyanis::Database
         };
     } // namespace
 
+    /**
+     * @brief 把 IntegrationConflictRow 注册到 kConflictTableName
+     * @details TableSchema 的表名与列清单都必须是编译期常量，一个行型只能绑一张表；
+     * 所以每个用例的行型都单起一张表，并行执行时互不删表、互不抢号。
+     * @details 只留主键与业务列：冲突处置的判据全落在「主键撞上之后走哪条尾子句」上。
+     */
     template<>
     struct Queryable::TableSchema<IntegrationConflictRow>
     {

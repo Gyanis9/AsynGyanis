@@ -18,6 +18,12 @@ namespace
     /// 本连接自己的源：一台跑在 TLS 上的 8443 端口服务
     constexpr std::string_view kSameOrigin = "https://example.com:8443";
 
+    /**
+     * @brief 造一份只认同源那一档的准入策略
+     * @details 只改 originMode 一个字段，其余保持默认（不做子协议协商）：本文件的每一格手算断言
+     *          都只关心 Origin 三元组，混进子协议档位会让失败信息分不清是哪一档拒的
+     * @return WebSocketUpgradePolicy 未协商子协议的同源策略
+     */
     WebSocketUpgradePolicy makeSameOriginOnlyPolicy()
     {
         WebSocketUpgradePolicy policy;

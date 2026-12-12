@@ -46,33 +46,53 @@ namespace
 {
     using AsynGyanis::Database::Queryable::Column;
 
-    /// 迁移会建出来的表之一：只有一列
+    /**
+     * @brief 迁移会建出来的表之一：只有一列
+     * @details 两列各自对应迁移里的一条 DDL：id 是主键、text 在 v1 建表时就存在；
+     *          回退第二次迁移时整张表消失，所以列结构只需够表达「表在不在」这一层判据。
+     */
     struct MigrationNoteRow
     {
         std::int64_t id;   ///< 主键
         std::string  text; ///< 正文，v1 建表时就有
     };
 
-    /// 另一张表：给「第二条迁移」当靶子（回退时整张表消失，判据好认）
+    /**
+     * @brief 另一张表：给「第二条迁移」当靶子（回退时整张表消失，判据好认）
+     * @details 只有主键一列：这张表存在的意义就是被第二条迁移建出来、被回退掉，
+     *          列多一点反而让「表消失」这个判据多一层噪声。
+     */
     struct MigrationTagRow
     {
         std::int64_t id; ///< 主键
     };
 
-    /// 种子数据的反例靶子：自增主键的表（`seed()` 必须拒）
+    /**
+     * @brief 种子数据的反例靶子：自增主键的表（`seed()` 必须拒）
+     * @details 自增主键在这里是反例靶子：seed() 不能往自增列里显式塞值，所以这张表专门验证
+     *          「检测到自增主键就拒绝」这条分支，kIsAutoIncrementPrimaryKey 一置真就说明了意图。
+     */
     struct AutoIncrementSeedRow
     {
         std::int64_t id;   ///< 自增主键（不进 INSERT 的列清单）
         std::string  name; ///< 名称
     };
-    /// 十进制金额用例的行：主键不自增，插入值由用例自己给，少一处引擎差异
+    /**
+     * @brief 十进制金额用例的行：主键不自增，插入值由用例自己给，少一处引擎差异
+     * @details 主键不自增、金额列独立成 Decimal 一档，是为了让插入值全部由用例给，少一处引擎自增差异；
+     *          金额走 Decimal 而不是浮点，才能逐位比对。
+     */
     struct DecimalMoneyRow
     {
         std::int64_t                  id;     ///< 主键
         AsynGyanis::Database::Decimal amount; ///< 金额列：走本映射的 Decimal 一档
     };
 
-    /// 二进制对称用例的行：一列二进制加一列文本对照，载荷与 MySQL、PG 那两条用例逐字节相同
+    /**
+     * @brief 二进制对称用例的行：一列二进制加一列文本对照，载荷与 MySQL、PG 那两条用例逐字节相同
+     * @details 载荷与 MySQL、PG 那两条用例逐字节相同，文本对照列单独留一列，
+     *          是为了用 typeof() 读出「这一列落的是 BLOB 存储类而不是 TEXT」这个唯一证据。
+     */
     struct BinaryPayloadRow
     {
         std::int64_t                      id;      ///< 主键
@@ -80,7 +100,11 @@ namespace
         std::string                       label;   ///< 文本对照列（TEXT）：与二进制列分开的唯一证据是 typeof() 读数
     };
 
-    /// 日期时间用例的行：两个逻辑类型各一列，再加一列可空的瞬时（NULL 与零瞬间是两件事）
+    /**
+     * @brief 日期时间用例的行：两个逻辑类型各一列，再加一列可空的瞬时（NULL 与零瞬间是两件事）
+     * @details 两个逻辑类型各一列、外加一列可空瞬时：NULL 与「零瞬间」在语义上是两件事，
+     *          只有可空列才能把这两种情形在同一张表里分开验。
+     */
     struct TemporalRow
     {
         std::int64_t                                   id;       ///< 主键
@@ -94,6 +118,10 @@ namespace
 // TableSchema 特化：迁移会建的两张表
 // ========================================================================
 
+/**
+ * @brief 把 migration_notes 的列名钉成常量：第一条迁移建出来的就是这张表
+ * @details 列清单与 MigrationNoteRow 的成员一一对应；kTableName 是迁移 DDL 里写死的名字，两边必须同名。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<MigrationNoteRow>
 {
@@ -105,6 +133,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<MigrationNoteRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief 把 migration_tags 钉成常量：第二条迁移建出来、回退时整张消失的表
+ * @details 只有主键一列，因为这张表在被建出来与消失之间不做任何数据校验。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<MigrationTagRow>
 {
@@ -115,6 +147,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<MigrationTagRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief 自增主键表 seed_auto_increment 的映射
+ * @details kIsAutoIncrementPrimaryKey 一置真，seed() 就会拒绝往 id 列显式塞值，反例用例靠它成立。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AutoIncrementSeedRow>
 {
@@ -127,6 +163,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AutoIncrementSeedRow>
     static constexpr bool             kIsAutoIncrementPrimaryKey = true;
 };
 
+/**
+ * @brief decimal_money 的映射：金额列走 Decimal 一档
+ * @details 主键不自增，插入值全部由用例给，逐位比对金额时不受引擎自增影响。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<DecimalMoneyRow>
 {
@@ -138,6 +178,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<DecimalMoneyRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief binary_payloads 的映射：二进制列加一列文本对照
+ * @details 文本对照列让 typeof() 能读出二进制列落的是 BLOB 存储类而不是 TEXT。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<BinaryPayloadRow>
 {
@@ -151,6 +195,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<BinaryPayloadRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief temporal_rows 的映射：UTC 瞬时、墙上时间、可空瞬时各一列
+ * @details 可空列单独留一列，才能把 NULL 与「零瞬间」在同一张表里分开验。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<TemporalRow>
 {

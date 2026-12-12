@@ -19,6 +19,11 @@ namespace
     using AsynGyanis::Core::Task;
     using AsynGyanis::Net::HttpClient;
 
+    /**
+     * @brief 命令行参数解析后的取值；每个字段都由对应的开关覆盖
+     * @details 默认值指向本仓测试用的自签证书与 18443 端口，因此不带参数直接跑就能连上本地
+     *          联调服务；messages 与 durationSeconds 同时为正时，先到的那个条件收尾。
+     */
     struct Options
     {
         std::string url{"https://127.0.0.1:18443/bench"};
@@ -28,6 +33,14 @@ namespace
         long        timeoutMs{30000};
     };
 
+    /**
+     * @brief 按 --flag 取值的形式解析命令行；缺取值与未知参数都直接退场
+     * @details 这是仅供人手跑的探针，不打算在任何自动流程里被调用，因此参数错就不做恢复：
+     *          打一行 stderr 后 exit(2)，让调用脚本一眼看出是用法错而不是测出性能差。
+     * @param argumentCount 参数个数（含程序名）
+     * @param argumentValues 参数数组
+     * @return Options 解析结果
+     */
     Options parseOptions(const int argumentCount, char *argumentValues[])
     {
         Options options;
@@ -122,6 +135,15 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 建事件循环与强制 h3 的客户端，发包后限时等收尾，按成败给退出码
+ * @details 循环跑在独立线程上，主线程按 timeoutMs*2 + durationSeconds*1000 的截止轮询 finished：
+ *          轮询带截止，是为了让探针在服务端一直不答时也能自己退场。先 stop() 再 join，
+ *          顺序反了循环线程会停在 run() 里出不来。
+ * @param argumentCount 参数个数（含程序名）
+ * @param argumentValues 参数数组
+ * @return int 成功 0，失败 1；用法错由 parseOptions 直接 exit(2)，到不了这里
+ */
 int main(const int argumentCount, char *argumentValues[])
 {
     const Options options = parseOptions(argumentCount, argumentValues);

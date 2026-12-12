@@ -1047,6 +1047,8 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 把事件转记账本的告警记录 Sink
+         * @details 只把事件原样交给账本，不在这里过滤：告警与错误分档、要不要按用例清空，都由账本的开关决定，
+         *          Sink 保持无状态才好在进程里只挂一份
          */
         class WarningRecordingSink final : public Base::LogSink
         {
@@ -1087,11 +1089,19 @@ namespace AsynGyanis::Core
         class ScopedWarningCapture
         {
         public:
+            /**
+             * @brief 取进程内唯一账本并开始记录
+             * @details 开始记录是复位的：上一个作用域留下的条目不会被本作用域读到
+             */
             ScopedWarningCapture() : m_ledger(processLedger())
             {
                 m_ledger->begin();
             }
 
+            /**
+             * @brief 停止记录（不停用 Sink）
+             * @details 只关开关不摘 Sink：摘挂是进程级的一次性动作，反复摘挂会让并行用例互相看不到对方的告警
+             */
             ~ScopedWarningCapture()
             {
                 m_ledger->stop();

@@ -332,7 +332,16 @@ namespace AsynGyanis::Net
             return validSection({{"challenge", "dns-01"}, {"dns", object({{"provider", "aliyun"}})}});
         }
 
-        /// 与 dns01Section 的落点逐字对齐的装配事实：下面每条用例只改它一处
+        /**
+         * @brief 与 dns01Section 的落点逐字对齐的装配事实：下面每条用例只改它一处
+         * @details 三个字段必须同时成立才算「路径同解」：没有 TLS 监听器会走 http-01 分支，证书路径与 dns-01 段里的
+         *          文件名对不上则装配期就该拒。逐条用例只翻一个字段，失败时才定位得到是哪一条判据挡住的。
+        /**
+         * @brief 与 dns01Section 的落点逐字对齐的装配事实：下面每条用例只改它一处
+         * @details 三个字段必须同时成立才算「路径同解」：没有 TLS 监听器会走 http-01 分支，证书路径与 dns-01 段里的
+         *          文件名对不上则装配期就该拒。逐条用例只翻一个字段，失败时才定位得到是哪一条判据挡住的。
+         * @return 一份合法的装配事实，可被各用例就地改字段后传入
+         */
         [[nodiscard]] AcmeAssemblyFacts matchingFacts()
         {
             AcmeAssemblyFacts facts;

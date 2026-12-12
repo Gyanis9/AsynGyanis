@@ -98,6 +98,8 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 总是抛出异常的 Sink，用于验证单个 Sink 故障不会波及调用方
+         * @details 每次 write 都抛 std::runtime_error、flush 留空，把故障面收敛到 write
+         *          一处：若 flush 也抛，用例就无法区分异常来自写入还是收尾阶段。
          */
         class ThrowingLogSink final : public LogSink
         {

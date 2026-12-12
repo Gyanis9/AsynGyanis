@@ -105,6 +105,7 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 一条回环连接的两端：服务端（发送方）与客户端（接收方），都已置为非阻塞
+         * @details 三个描述符由析构统一关闭；移动时必须把源侧置回无效，否则源对象析构会把同一批句柄再关一遍，可能关掉期间被复用的新描述符。
          */
         struct LoopbackPair
         {
@@ -447,6 +448,10 @@ namespace AsynGyanis::Platform
 
         // 对端一个字节都不读，发送缓冲区很快被填满；此时调用必须返回而不是等在那里。
         // 结果放进堆上的共享状态：真阻塞时线程会被 detach，栈上的量已经不存在了
+        /**
+         * @brief 发送调用的一次结果：是否已返回、返回值与该次错误码
+         * @details 放在堆上由共享指针持有：发送真要阻塞时线程会被 detach，栈上的量到那时已经不存在了，判据只能落在堆上这份。
+         */
         struct SendOutcome
         {
             std::atomic<bool>    hasReturned{false}; ///< 调用是否已返回

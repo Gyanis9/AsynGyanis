@@ -94,7 +94,11 @@ namespace AsynGyanis::Net
         /// request-id 响应头的行内前缀（响应头名前带 CRLF，避免误命中正文里的同名文本）
         constexpr std::string_view kRequestIdHeaderLinePrefix = "\r\nx-request-id: ";
 
-        /// SSL_CTX 释放器：断言提前返回时客户端上下文也不会泄漏
+        /**
+         * @brief SSL_CTX 释放器：断言提前返回时客户端上下文也不会泄漏
+         * @details 用例里断言提前返回是常事，客户端上下文不归任何对象所有时只能靠 unique_ptr 自带的释放器收尾；
+         *          写成可调用体而不是 lambda，是为了让 unique_ptr 的类型可命名、能在辅助函数签名之间传。
+         */
         struct SslContextDeleter
         {
             void operator()(SSL_CTX *context) const noexcept
@@ -103,7 +107,11 @@ namespace AsynGyanis::Net
             }
         };
 
-        /// SSL 对象释放器
+        /**
+         * @brief SSL 对象释放器
+         * @details SSL 对象挂在连接上，用例提前退出时它未必走到关闭流程；这里只做 SSL_free，
+         *          不碰 socket（生命周期归各自的客户端对象），避免双重释放。
+         */
         struct SslDeleter
         {
             void operator()(SSL *ssl) const noexcept
@@ -266,6 +274,11 @@ namespace AsynGyanis::Net
                 m_handshakeDone = performHandshake(kWaitTimeout);
             }
 
+            /**
+             * @brief 析构时关掉客户端通路
+             * @details 不做优雅关闭：用例走到这里时对端可能已经死了，只需保证描述符不泄漏，
+             *          免得同一进程里下一条用例撞上残留句柄或端口。
+             */
             ~TlsLoopbackClient()
             {
                 closeNow();
@@ -275,13 +288,19 @@ namespace AsynGyanis::Net
 
             TlsLoopbackClient &operator=(const TlsLoopbackClient &) = delete;
 
-            /// TLS 握手是否已完成
+            /**
+             * @brief TLS 握手是否已完成
+             * @return bool 握手已成功完成；为假时后面读到的空响应属客户端一侧的问题
+             */
             [[nodiscard]] bool isHandshakeComplete() const noexcept
             {
                 return m_handshakeDone;
             }
 
-            /// 客户端侧的协议档位是否真钉上了（没钉上时本例的前提不成立，不许当成「服务端拒了」）
+            /**
+             * @brief 客户端侧的协议档位是否真钉上了（没钉上时本例的前提不成立，不许当成「服务端拒了」）
+             * @return bool 协议档位确实钉住了；为假则本例前提不成立，不许读成「服务端拒了」
+             */
             [[nodiscard]] bool isVersionPinApplied() const noexcept
             {
                 return m_versionPinApplied;
@@ -483,7 +502,10 @@ namespace AsynGyanis::Net
         public:
             using HttpsServer::HttpsServer;
 
-            /// 监听描述符
+            /**
+             * @brief 监听描述符
+             * @return int 监听套接字的原生描述符
+             */
             [[nodiscard]] int listenDescriptor() const
             {
                 return m_acceptor.fileDescriptor();
@@ -504,6 +526,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 跑起一台真实 HttpsServer 的夹具（骨架见 HttpTestSupport 的 RunningServerFixture）
+         * @details 夹具自己只管生命周期：构造即起、析构即停；端口、证书与路由都从基类取。
+         *          带 TLS 的那几档要走真实握手，所以不能复用只跑明文 HTTP 的夹具。
          */
         class RunningHttpsServerFixture final : public RunningServerFixture<TestHttpsServer>
         {
@@ -545,7 +569,11 @@ namespace AsynGyanis::Net
         /// 于是「还不还窗口」直接决定收不收得齐，不必赌调度
         constexpr std::size_t kStreamedBigBodyByteCount = 200U * 1024U;
 
-        /// 「h2 上挂接收口」这一趟的结论
+        /**
+         * @brief 「h2 上挂接收口」这一趟的结论
+         * @details 每个字段钉一个点：接收口是否分批交付、收尾批是否带结束标记，
+         *          以及接收口被挂住时普通响应是否按协议退回空正文；字段分开存，失败时能直接看出坏在哪一环。
+         */
         struct Http2StreamingRunOutcome
         {
             std::vector<std::string> batches;             ///< 接收口每次拿到的那一批，按交付顺序
@@ -715,6 +743,8 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次「带着自己 TLS 上下文」的出站请求的结论
+     * @details 正文为空即判失败（握手或请求没过去）；identityLoaded 单独记，是因为「没要求身份」时它恒为真，
+     *          两个信号合在一起就分不清是身份没装上，还是请求本身失败了。
      */
     struct ClientTlsAttemptOutcome
     {
@@ -765,7 +795,11 @@ namespace AsynGyanis::Net
         return outcome;
     }
 
-    /// 一个带池的客户端走完一串请求、中途再收一次口之后的结论
+    /**
+     * @brief 一个带池的客户端走完一串请求、中途再收一次口之后的结论
+     * @details 收口前后各记一次服务端在册连接数：差值才能证明 closeIdleConnections 真的关到了服务端，
+     *          而不是只把客户端池里的格子清空。
+     */
     struct PooledHttpsRunOutcome
     {
         std::vector<int>         statusCodes;            ///< 每条请求的状态码；0 表示这条失败了
@@ -814,7 +848,11 @@ namespace AsynGyanis::Net
         co_return;
     }
 
-    /// 一条池化连接同时供两条并发请求时的结论
+    /**
+     * @brief 一条池化连接同时供两条并发请求时的结论
+     * @details 暖场那条与两条并发请求分开记：暖场走「新建连接」那一支，只有并发那两条才可能压在同一条连接的两条流上，
+     *          multiplexedStreamCount 直接量多路复用到底有没有发生。
+     */
     struct SharedConnectionRunOutcome
     {
         int         warmupStatusCode{0};       ///< 暖场那条（当时池里还没东西可复用）的状态码
@@ -916,7 +954,11 @@ namespace AsynGyanis::Net
         co_return;
     }
 
-    /// 「同一条池化 h2 连接上顺序跑一批请求」的结论
+    /**
+     * @brief 「同一条池化 h2 连接上顺序跑一批请求」的结论
+     * @details 顺序跑一长串而不是并发，是为了把复用这一支跑久：HPACK 动态表、按流的发送窗口与在途流表
+     *          都只在长串请求里才会走形，mismatchCount 与 firstError 就是给这种走形留的观测口。
+     */
     struct SustainedRunOutcome
     {
         std::size_t successCount{0};        ///< 状态码与正文都对上的条数
@@ -970,7 +1012,11 @@ namespace AsynGyanis::Net
         co_return;
     }
 
-    /// 冷池并发一把的观测量
+    /**
+     * @brief 冷池并发一把的观测量
+     * @details 计数用原子量，因为多条并发请求在不同时刻收口；heldConnectionCount 与 activeWhileHeld 分开记，
+     *          用来区分「客户端池里留了几条」与「服务端同时看到几条」这两个不同口径。
+     */
     struct ColdBurstOutcome
     {
         std::atomic<std::size_t> finishedCount{0};       ///< 已经收口的条数
@@ -1015,7 +1061,11 @@ namespace AsynGyanis::Net
         co_return;
     }
 
-    /// 建连必败那一路的观测量：几条并发有没有各自收场
+    /**
+     * @brief 建连必败那一路的观测量：几条并发有没有各自收场
+     * @details 只记两个数：回来的条数与拿回空响应的条数。前者少于发起数说明有请求挂住了（用例会超时），
+     *          后者才对得上「建连必败」这条路径。
+     */
     struct RefusalBurstOutcome
     {
         std::atomic<std::size_t> finishedCount{0}; ///< 已经回来的条数（有人挂住就数不满）
@@ -1088,7 +1138,11 @@ namespace AsynGyanis::Net
         router.post("/slow", handler);
     }
 
-    /// 「请求还在途就收口空闲连接」的结论
+    /**
+     * @brief 「请求还在途就收口空闲连接」的结论
+     * @details 收口那一刻的在途流数与池里的连接数必须在同一拍采：先收口再量，
+     *          就分不出「收口时确实还有在途流」与「收口之后才看到空池」这两种情形。
+     */
     struct CloseWhileBusyRunOutcome
     {
         int         warmupStatusCode{0};   ///< 暖场那条的状态码：它把连接放进池里，是后面的前提
@@ -1133,14 +1187,22 @@ namespace AsynGyanis::Net
         co_return;
     }
 
-    /// 只发一条被测请求的结论（前面先走一条暖场请求把连接放进池里）
+    /**
+     * @brief 只发一条被测请求的结论（前面先走一条暖场请求把连接放进池里）
+     * @details 暖场那条不进 response：它只负责把一条连接放进池里，被测那条才是唯一判据，
+     *          混在一起会让失败归属不清。
+     */
     struct SingleRunOutcome
     {
         int                                 warmupStatusCode{0}; ///< 暖场那条的状态码
         std::unique_ptr<HttpClientResponse> response;            ///< 被测那条的响应；空表示失败
     };
 
-    /// 「问一句 host 回显给你」那条请求的结论
+    /**
+     * @brief 「问一句 host 回显给你」那条请求的结论
+     * @details echoedHost 取的是服务器侧读到的 host（HTTP/1）或 :authority（HTTP/2）原文，
+     *          用它判「客户端有没有按协议要求把主机名与端口带上」。
+     */
     struct HostEchoRunOutcome
     {
         int         statusCode{0}; ///< 状态码
@@ -1190,7 +1252,11 @@ namespace AsynGyanis::Net
         co_return;
     }
 
-    /// 池里那条 h2 连接被对端在空闲期收掉之后，再发一条请求的结论
+    /**
+     * @brief 池里那条 h2 连接被对端在空闲期收掉之后，再发一条请求的结论
+     * @details 两段的状态码分开记：第一条证明连接当时是活的，第二条才回答「对端悄悄收掉之后还发不发得通」，
+     *          合起来才能判出宽限期里走的是复用还是重连。
+     */
     struct IdleGraceRunOutcome
     {
         std::size_t heldAfterFirst{0};   ///< 第一条之后池里留着的 h2 连接条数
@@ -1256,6 +1322,11 @@ namespace AsynGyanis::Net
 #endif
         }
 
+        /**
+         * @brief 析构时把 SSL_CERT_FILE 还原成进入作用域之前的取值
+         * @details 环境变量是进程级的，用例之间会互相串味：这里按进入时的取值分两路还原，
+         *          原本没设就 unset，否则写回旧值，避免把「原本空」写成空串。
+         */
         ~ScopedTrustedCertificateFile()
         {
 #if ASYN_PLATFORM_WIN32
@@ -2511,7 +2582,11 @@ namespace AsynGyanis::Net
 
     namespace
     {
-        /// 一次只跑 connect 的结论：类别、文案与成败
+        /**
+         * @brief 一次只跑 connect 的结论：类别、文案与成败
+         * @details connect 的成败与失败类别分开存：断言对象是失败类别（升级被拒、握手没说通），
+         *          布尔量只用来挡「连都没连上」这种前提不成立的路径。
+         */
         struct WebSocketConnectOutcome
         {
             bool                                 isConnected{false}; ///< connect 是否交回会话
@@ -3083,7 +3158,11 @@ namespace AsynGyanis::Net
 
     namespace
     {
-        /// 字典压缩协商用例的静态站点：`app.js` 带 zstd 与字典压缩（`.dcz`）两份副本，外加 `app.dict`
+        /**
+         * @brief 字典压缩协商用例的静态站点：`app.js` 带 zstd 与字典压缩（`.dcz`）两份副本，外加 `app.dict`
+         * @details 四份正文常量与站点目录绑在一起，用例只对着这份固定语料断言「发的是哪一份」；
+         *          语料内容本身无意义，所以取值写成能自证的可读文本，便于对着失败输出定位。
+         */
         struct DictionarySiteFixture
         {
             static constexpr std::string_view kPlainContent    = "dictionary-static-demo-body";             ///< app.js 的正文

@@ -74,6 +74,11 @@ namespace AsynGyanis::Net
                 m_isAlive.store(true, std::memory_order_release);
             }
 
+            /**
+             * @brief 退出协程体时复位存活标记（正常返回与异常展开都走这里）
+             * @details 复位用 release 语义，与构造里的 store 对称；若写成 relaxed，标记可能与后续日志写出重排，
+             *          用例就会看到「帧已收手」却还没记日志的假象
+             */
             ~HandlerFrameGuard()
             {
                 m_isAlive.store(false, std::memory_order_release);

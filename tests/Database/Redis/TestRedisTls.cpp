@@ -71,7 +71,10 @@ namespace AsynGyanis::Database
             return true;
         }
 
-        /// 给描述符装上收发时限：终止器是测试夹具，任何一步卡住都不该把用例拖到天荒地老
+        /**
+         * @brief 给描述符装上收发时限：终止器是测试夹具，任何一步卡住都不该把用例拖到天荒地老
+         * @param socket 已连上的套接字描述符，收发两侧各设 3 秒超时
+         */
         void applySocketTimeouts(const int socket)
         {
             timeval timeoutValue{3, 0};
@@ -96,6 +99,7 @@ namespace AsynGyanis::Database
             {
             }
 
+            /// 置停止标志并 join 工作线程；未收掉的连接与 TLS 会话随线程退出而释放
             ~TlsTerminatingRedisProxy()
             {
                 m_isStopping.store(true, std::memory_order_release);
@@ -108,6 +112,10 @@ namespace AsynGyanis::Database
             TlsTerminatingRedisProxy(const TlsTerminatingRedisProxy &)            = delete;
             TlsTerminatingRedisProxy &operator=(const TlsTerminatingRedisProxy &) = delete;
 
+            /**
+             * @brief 起后台线程并等终止器报出监听端口
+             * @return 10 秒内拿到非零端口返回 true；工作线程先报错则提前返回 false
+             */
             bool start()
             {
                 m_worker            = std::thread([this] { run(); });

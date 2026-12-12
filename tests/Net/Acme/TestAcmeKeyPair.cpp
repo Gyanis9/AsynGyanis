@@ -37,6 +37,8 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一把 RSA 与一把 EC 密钥，供各用例只读复用（生成一次几百毫秒，每条用例现造会把用例时长抬高一个量级）
+     * @details 两把密钥都在 SetUp() 里生成一次并存进夹具成员，用例只读复用；每条用例现造会把密钥
+     *          生成成本乘以用例数，整个二进制因此只付一次。
      */
     class AcmeKeyPairTest : public ::testing::Test
     {

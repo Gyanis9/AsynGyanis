@@ -68,6 +68,7 @@ namespace AsynGyanis::Database
         class OfflinePortReservation
         {
         public:
+            /// 绑一个端口 0 的套接字取得内核分配的端口，只 bind 不 listen，随后一直持有它
             OfflinePortReservation()
             {
                 if (!m_initialization.isValid())
@@ -98,6 +99,7 @@ namespace AsynGyanis::Database
                 m_port = Core::InetAddress(localStorage, localLength).port();
             }
 
+            /// 关闭保留的套接字：端口此时才交还内核，别的用例才有机会重新拿到它
             ~OfflinePortReservation()
             {
                 if (Platform::FileDescriptor::isValid(m_descriptor))

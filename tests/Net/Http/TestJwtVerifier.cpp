@@ -122,6 +122,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 用例夹具：密钥对与两枚参照令牌（当前有效 / 一个不存在的时刻）在套件级建一次
+         * @details 密钥对生成一次要几十毫秒，放进每个用例会拖慢整组，因此用 SetUpTestSuite 在套件级建一次；
+         *          参照时刻写成常量而不是取当前时间，时间类断言才能手算差值、结果不随运行日期漂移
          */
         class JwtVerifierTest : public ::testing::Test
         {

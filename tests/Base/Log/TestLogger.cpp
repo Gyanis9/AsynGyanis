@@ -38,7 +38,10 @@ namespace AsynGyanis::Base
         class SinkLedger
         {
         public:
-            /** @brief 记录一条日志事件 */
+            /**
+             * @brief 记录一条日志事件
+             * @param event 待记录的日志事件（拷贝进账本，调用方那份保持完好）
+             */
             void record(const LogEvent &event)
             {
                 const std::lock_guard lock(m_mutex);
@@ -49,6 +52,7 @@ namespace AsynGyanis::Base
              * @brief 收下并搬走事件本体
              * @details 与上面那条的区别就是这里真的把消息搬进账本：调用方的事件因此被搬空，
              *          用来还原 AsyncSink 那一类「接管本体的 Sink」的实际行为
+             * @param event 待记录的日志事件（消息被移入账本，调用方那份变空）
              */
             void record(LogEvent &&event)
             {
@@ -62,7 +66,10 @@ namespace AsynGyanis::Base
                 m_flushCount.fetch_add(1, std::memory_order_relaxed);
             }
 
-            /** @brief 已记录的事件数量 */
+            /**
+             * @brief 已记录的事件数量
+             * @return size_t 账本中的事件条数
+             */
             [[nodiscard]] size_t eventCount() const
             {
                 const std::lock_guard lock(m_mutex);
@@ -86,7 +93,10 @@ namespace AsynGyanis::Base
                 return m_events.empty() ? std::string{} : m_events.back().message;
             }
 
-            /** @brief flush 被调用的次数 */
+            /**
+             * @brief flush 被调用的次数
+             * @return size_t 累计计数
+             */
             [[nodiscard]] int flushCount() const noexcept
             {
                 return m_flushCount.load(std::memory_order_relaxed);
@@ -100,6 +110,8 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 把事件写入共享账本的记录型 Sink 桩
+         * @details 记录目标在账本里而不是本对象里，因为 Sink 归 Logger 独占持有、可能被 clearSinks() 销毁；
+         *          m_writtenCount 例外地留在自己身上，用来验「交出所有权之后仍能读回自己的计数」
          */
         class RecordingSink : public LogSink
         {
@@ -130,6 +142,7 @@ namespace AsynGyanis::Base
             /**
              * @brief 本 Sink 自己收到的事件条数
              * @details Sink 侧的读数：调用方交出句柄之后还想读它，只有共享所有权这一条路走得通
+             * @return int 本 Sink 累计收到的条数
              */
             [[nodiscard]] int writtenCount() const noexcept
             {
@@ -196,6 +209,8 @@ namespace AsynGyanis::Base
 
         /**
          * @brief write() 必抛异常的 Sink 桩，用于验证 Sink 之间的故障隔离
+         * @details 异常内容与抛出位置都写死：判据要的是「一个 Sink 炸了，同批的其他 Sink 照样收到事件、
+         *          异常不外泄到调用方」，换个异常类型只会让断言多一个无关变量
          */
         class ThrowingSink : public LogSink
         {
@@ -220,6 +235,8 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 等级阈值判定用例的一行数据
+         * @details 阈值、待判定等级、期望结果三件套一起给出，用例可表驱动地跑完整张真值表，
+         *          而不必为每一格复制一份断言样板
          */
         struct ShouldLogCase
         {
@@ -237,6 +254,8 @@ namespace AsynGyanis::Base
 
     /**
      * @brief Logger 测试夹具：提供事件账本与配套的记录型 Sink 构造入口
+     * @details 账本在每个用例的 SetUp 里新建，用例之间不串账；recordingSink() 造出的 Sink 都写同一本账，
+     *          因此「事件到了哪个 Sink」靠 Sink 自己的 writtenCount 区分，靠账本区分不了
      */
     class LoggerTest : public ::testing::Test
     {

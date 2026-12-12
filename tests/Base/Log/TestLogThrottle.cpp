@@ -64,25 +64,36 @@ namespace AsynGyanis::Base
         }
 
         /// 与上一份互不相干的第二个调用点
+        /// @return 本次是否放行
         bool pressSecondCallSite()
         {
             return ASYN_LOG_THROTTLED(kHugeInterval).acquire();
         }
 
-        /// 第三个调用点：专测「状态跨调用留存」，不与上面两处共享窗口
+        /**
+         * @brief 第三个调用点：专测「状态跨调用留存」，不与上面两处共享窗口
+         * @return 本次是否放行；状态若被跨调用点共用，这里会错误地读到 false
+         */
         bool pressThirdCallSite()
         {
             return ASYN_LOG_THROTTLED(kHugeInterval).acquire();
         }
 
-        /// 一次调用点读到的两样东西：是否放行，以及放行时交出的被压条数
+        /**
+         * @brief 一次调用点读到的两样东西：是否放行，以及放行时交出的被压条数
+         * @details 由第四个调用点一次性组装：同一个宏展开既给出放行结论、又给出这一档累计压掉的条数。
+         *          两者必须来自同一份调用点局部的静态状态，否则计数会串到别的调用点上。
+         */
         struct CallSiteOutcome
         {
             bool          passed{false};    ///< 本次是否放行
             std::uint64_t droppedCount{0U}; ///< 上一段被压掉的条数
         };
 
-        /// 第四个调用点：带间隔，专测宏这一侧能不能读出计数
+        /**
+         * @brief 第四个调用点：带间隔，专测宏这一侧能不能读出计数
+         * @return 是否放行与被压条数；本次不放行时条数按 0 交回
+         */
         CallSiteOutcome pressFourthCallSite()
         {
             auto      &throttle = ASYN_LOG_THROTTLED(kShortInterval);

@@ -175,7 +175,12 @@ namespace AsynGyanis::Net
             };
         }
 
-        /// 一份典型的 200 响应：4 条自设头部 + 自动 content-length 与 Date
+        /**
+         * @brief 一份典型的 200 响应：4 条自设头部 + 自动 content-length 与 Date
+         * @details 头部条数与取值都固定成常见形态（短值的 content-type、8 字符的 server），让分配计量落在库自身的
+         *          编码路径上而不是测试造数据的临时串上；body 用 64 字节同一字符填充，长度可控便于核对 content-length。
+         * @return 装好状态、头部与正文的响应对象，按值返回供各用例复制
+         */
         HttpResponse makeResponseFixture()
         {
             HttpResponse response;
