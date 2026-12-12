@@ -126,7 +126,13 @@ namespace AsynGyanis::Platform
         }
 #endif
 
-        /// 套接字地址是否已被设置（长度与地址族都得合法）
+        /**
+         * @brief 判断一份套接字地址是否已经填好
+         * @details 两个条件都要：length 为零是「没有地址」（getsockname 之前或未连接的），而地址族只认
+         *          AF_INET 与 AF_INET6——AF_UNSPEC 之类的残留值后面按族取端口会撞上别的联合体成员。
+         * @param address 待判的地址
+         * @return true 长度非零且地址族是 IPv4 或 IPv6
+         */
         bool isAddressSet(const SocketAddress &address) noexcept
         {
             return address.length > 0 && (address.storage.ss_family == AF_INET || address.storage.ss_family == AF_INET6);

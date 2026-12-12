@@ -32,6 +32,9 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 一条 ALPN 偏好：本端支持的一个协议名
+         * @details 与线上格式的差别就在这里：回调收到的客户端列表每一项前面带一个长度字节，而本端
+         *          交回给 OpenSSL 的名字是裸字节串，长度单独出参。把长度前缀当成名字的一部分写进
+         *          这份表，选出来的协议名就会多一个字节，客户端解析不出对得上的名字。
          */
         struct AlpnPreference
         {

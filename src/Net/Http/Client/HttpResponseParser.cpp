@@ -109,7 +109,14 @@ namespace AsynGyanis::Net
             chunkSize = value;
             return true;
         }
-        /// 204 / 304 一律没有正文（RFC 9112 §6.1）；1xx 另有分支处理（它是过渡响应，后面还有真正的响应）
+        /**
+         * @brief 判断这个状态码的响应是否一律没有正文
+         * @details 204 与 304 都不带正文，连接直接回到可复用状态，解析器因此不能再去等一个正文长度
+         *          （RFC 9112 §6.1）。1xx 不在这里：它是过渡响应，后面还有真正的响应，交给另一条分支
+         *          丢弃后继续读，所以把它算进本函数会让同一连接上的真响应被跳过。
+         * @param statusCode 响应行里的三位状态码
+         * @return true 该状态码不带正文；其余（含 1xx）为 false
+         */
         bool statusHasNoBody(const int statusCode) noexcept
         {
             return statusCode == 204 || statusCode == 304;

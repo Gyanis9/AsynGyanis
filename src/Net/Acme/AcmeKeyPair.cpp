@@ -54,7 +54,12 @@ namespace AsynGyanis::Net
         /// PKCS#10 的版本号：v1 就是 0，ACME 的 csr 字段只认这一档
         constexpr long kPkcs10Version = 0;
 
-        /// BIGNUM 的释放器
+        /**
+         * @brief BIGNUM 的释放器
+         * @details 走 BN_free 而不是 BN_clear_free：这里被管的都是公钥分量（RSA 的 n/e、P-256 的 X/Y，
+         *          由 readBignumParameter 从 EVP_PKEY 取出、或从 JWK 的 x/y 折出来），不含私钥材料，
+         *          抹零只多付一遍内存带宽。
+         */
         struct BignumDeleter
         {
             void operator()(BIGNUM *value) const noexcept
@@ -64,7 +69,11 @@ namespace AsynGyanis::Net
         };
         using BignumHandle = std::unique_ptr<BIGNUM, BignumDeleter>;
 
-        /// 内存 BIO 的释放器（BIO_free 对内存 BIO 会一并放掉它持有的缓冲）
+        /**
+         * @brief 内存 BIO 的释放器
+         * @details BIO_free 会连同内存 BIO 自己持有的缓冲区一并放掉，所以读 PEM 与写 base64url 正文两处
+         *          都不必另留释放缓冲的出口；反过来，先 BIO_free 再去碰缓冲就是读已释放内存。
+         */
         struct BioDeleter
         {
             void operator()(BIO *bio) const noexcept
@@ -74,7 +83,11 @@ namespace AsynGyanis::Net
         };
         using BioHandle = std::unique_ptr<BIO, BioDeleter>;
 
-        /// EVP_MD_CTX 的释放器
+        /**
+         * @brief EVP_MD_CTX 的释放器
+         * @details EVP_MD_CTX_free 收掉上下文与它内部的摘要状态；每签一次就新建一份而不复用，
+         *          任何一条提前返回的出口都不会留下半初始化的上下文。
+         */
         struct MessageContextDeleter
         {
             void operator()(EVP_MD_CTX *context) const noexcept
@@ -84,7 +97,11 @@ namespace AsynGyanis::Net
         };
         using MessageContextHandle = std::unique_ptr<EVP_MD_CTX, MessageContextDeleter>;
 
-        /// X509_REQ 的释放器
+        /**
+         * @brief X509_REQ 的释放器
+         * @details X509_REQ_free 收掉请求持有的公钥引用、主题名与扩展栈——由 add_extensions 复制进请求的
+         *          那一份也归它，因此 554 行那个扩展栈只在 add_extensions 返回之前有意义。
+         */
         struct RequestDeleter
         {
             void operator()(X509_REQ *request) const noexcept
@@ -94,7 +111,12 @@ namespace AsynGyanis::Net
         };
         using RequestHandle = std::unique_ptr<X509_REQ, RequestDeleter>;
 
-        /// 扩展列表的释放器：栈归本函数，压进栈的每一条扩展也随即归栈管
+        /**
+         * @brief 扩展列表的释放器
+         * @details 先 pop_free 逐条放扩展、再放栈本体，而不是只放栈：压进栈的每一条扩展随即归栈管，
+         *          只放栈会漏掉扩展本体。push 失败那条出口之所以要手写 X509_EXTENSION_free，
+         *          正是因为压进栈成功之前它还不归栈管。
+         */
         struct ExtensionStackDeleter
         {
             void operator()(STACK_OF(X509_EXTENSION) * extensions) const noexcept
@@ -104,7 +126,11 @@ namespace AsynGyanis::Net
         };
         using ExtensionStackHandle = std::unique_ptr<STACK_OF(X509_EXTENSION), ExtensionStackDeleter>;
 
-        /// ECDSA 签名值的释放器
+        /**
+         * @brief ECDSA 签名值的释放器
+         * @details ECDSA_SIG_free 连带放掉内部的 r 与 s 两个 BIGNUM；本类只把它们按定长读成字节，
+         *          不需要在结构体外再单独持有其中任一个。
+         */
         struct SignatureValueDeleter
         {
             void operator()(ECDSA_SIG *value) const noexcept
@@ -262,7 +288,12 @@ namespace AsynGyanis::Net
             return identity;
         }
 
-        /// 一把密钥的算法与其公开表示
+        /**
+         * @brief 一把密钥的算法与其公开表示
+         * @details 两个字段由 describeKey 在同一次调用里一起填好：algorithm 是从密钥内容读出来的那一档，
+         *          后续 JWS 的 alg 头与签名形态（RS256 直接 base64url、ES256 还要摊平 R/S）都以它为准，
+         *          所以它不能由调用方另行推断后传进来。
+         */
         struct DescribedKey
         {
             Detail::PublicIdentity identity;  ///< 公钥的 JWK 文本与指纹
@@ -272,6 +303,9 @@ namespace AsynGyanis::Net
         /**
          * @brief 由密钥内容推出算法并造出公开表示
          * @details 两者一起出：分开算就会出现「按 A 算法登记、密钥其实是 B」这种线上凭据对不上的状态
+         * @param key 待识别的私钥；只读，所有权仍归调用方
+         * @return 算法与 JWK 公开表示；密钥类型不认识、曲线不是 prime256v1、RSA 短于 2048 位，
+         *         或公钥分量取不出来时给 KeyMaterial 档错误（附带 OpenSSL 原话）
          */
         [[nodiscard]] AcmeExpected<DescribedKey> describeKey(EVP_PKEY &key)
         {

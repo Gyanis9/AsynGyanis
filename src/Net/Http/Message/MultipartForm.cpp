@@ -47,6 +47,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 头部参数表里的一条："name=value"
+         * @details 两个字段在 parseParameterList 里就地归一：name 折成小写 ASCII，lookup 时才不必逐字段做
+         *          大小写不敏感比较；value 的 quoted-string 反斜杠转义当场展开，下游拿到的就是真值，
+         *          不必再分「带引号」与「不带引号」两条路径。名字里出现 '*' 的扩展参数直接判整份失败，
+         *          而不是当成普通参数收着——那样会把一份该拒的正文读成一份看似完整的正文。
          */
         struct HeaderParameter
         {
@@ -56,6 +60,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 分隔符行的解析结果
+         * @details nextStart 已经吃掉分隔符行的收尾 CRLF，段正文按它直接接下去；closing 决定这是不是
+         *          最后一行——结束分隔符允许省略收尾 CRLF（后面再没有内容），非结束分隔符省略则说明
+         *          下一段没写完，parseDelimiterLine 会就此返回空值而不是猜一个位置。
          */
         struct DelimiterLine
         {

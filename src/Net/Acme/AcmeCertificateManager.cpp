@@ -51,7 +51,11 @@ namespace AsynGyanis::Net
          */
         constexpr std::chrono::milliseconds kReloadRetryInterval{15000};
 
-        /// X509 与 BIO 的归还动作
+        /**
+         * @brief X509 的释放器
+         * @details 走 X509_free 归还引用计数：本文件里它管的都是 PEM_read_bio_X509 新解出来的证书，
+         *          引用计数归 1，降到 0 时连证书本体的扩展与公钥一起放掉。
+         */
         struct X509Deleter
         {
             void operator()(X509 *certificate) const noexcept
@@ -60,6 +64,11 @@ namespace AsynGyanis::Net
             }
         };
 
+        /**
+         * @brief 内存 BIO 的释放器
+         * @details 读证书文件用的 BIO 是 BIO_new_mem_buf 造的，它借的是 std::string 的缓冲，
+         *          BIO_free 只放 BIO 自己的结构体，不会去 free 那份不归它管的文本。
+         */
         struct BioDeleter
         {
             void operator()(BIO *bio) const noexcept
@@ -85,6 +94,12 @@ namespace AsynGyanis::Net
 
             PresentedToken &operator=(const PresentedToken &) = delete;
 
+            /**
+             * @brief 从自证仓库撤掉本次挂出的令牌
+             * @details 与构造里的 present 成对：withdraw 在仓库自己那把锁下按 token 抹掉键值，
+             *          所以析构与 HTTP-01 校验线程的 keyAuthorizationFor 并发时看到的是「有」或「没有」，
+             *          不会读到半个值。令牌是一次性的，这里漏了就等于把一个可取的令牌永久留在仓库里。
+             */
             ~PresentedToken()
             {
                 m_store.withdraw(m_token);

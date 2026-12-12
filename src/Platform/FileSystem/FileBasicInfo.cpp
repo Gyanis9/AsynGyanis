@@ -203,6 +203,14 @@ namespace AsynGyanis::Platform
             // GCC 能「证明」按下标读它是 `unsigned char [0]` 越界并报 -Werror=array-bounds（Debug+ASan 那档
             // 优化不出这条，所以只有 Release 作业会红）。这里换成一份逐字段对齐的镜像结构：交给系统调用的
             // 还是同一个对象，而读句柄字节那一侧的下标落在编译器证得出的范围内。
+            /**
+             * @brief name_to_handle_at 的出参缓冲：glibc file_handle 的逐字段镜像
+             * @details 字段顺序与 glibc 的 `struct file_handle` 逐一对应（先 handle_bytes，再 handle_type，
+             *          最后是句柄本体），static_assert 把本体偏移钉在 ::file_handle 的 f_handle 上，
+             *          偏移一旦漂移就编不过而不是悄悄读错字节。之所以不直接用 ::file_handle：它的
+             *          f_handle 是长度 0 的数组，-O3 下按字节下标读它会被判越界并触发 -Werror=array-bounds。
+             *          交给内核时按原结构体指针传，这是 ABI 层面唯一的一处 reinterpret_cast。
+             */
             struct HandleBuffer
             {
                 std::uint32_t                               handleBytes{0U}; ///< 进去是容量，回来是内核实际写的字节数

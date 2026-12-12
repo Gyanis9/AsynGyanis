@@ -15,7 +15,11 @@
 
 namespace
 {
-    /// X509 的 RAII 释放器：SSL_get1_peer_certificate 交回的是带引用计数的副本
+    /**
+     * @brief X509 的 RAII 释放器
+     * @details SSL_get1_peer_certificate 交回的是引用计数加了 1 的副本，所以这里必须 X509_free 而不是
+     *          借用对端证书的裸指针：不归还就会把对端的证书对象跟着整条会话一起留到进程退出。
+     */
     struct X509Deleter
     {
         void operator()(X509 *certificate) const noexcept
