@@ -97,7 +97,11 @@ namespace
     /// 每个用例测几轮取最快的一轮
     constexpr int kRoundCount = 5;
 
-    /// 一个用例的测量结果
+    /**
+     * @brief 一个用例的测量结果
+     * @details 三个数字是同一件事的三种说法：每轮定次跑完得总时长，除以操作数得单次耗时，再取倒数得吞吐。
+     *          只保留五次里最快的一轮（见 measureCase），因为调度抖动只会让结果变慢，不会变快。
+     */
     struct CaseResult
     {
         std::string   name;
@@ -538,6 +542,11 @@ namespace
     constexpr std::string_view kLogMessage = "request served in 12 ms, path=/api/orders, status=200";
 } // namespace
 
+/**
+ * @brief 把基准用的账号行结构注册成 "bench_accounts" 表
+ * @details 六列对应 BenchAccountRow 的六个字段，主键是 id。特化只能写在命名空间作用域，
+ *          故放在文件里而不是某个用例内部；表结构本身不参与测试，只为让数据库用例有地方落。
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<BenchAccountRow>
 {
@@ -549,6 +558,14 @@ struct AsynGyanis::Database::Queryable::TableSchema<BenchAccountRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief 微基准入口：逐条跑用例、打表格、按需写 JSON
+ * @details 每条用例自己先做一次自检（判据是「这条压的确实是想压的那段代码」），自检不过记一次失败，
+ *          读数仍照常收进表里。末尾把汇总表打到 stdout；给了 --json-out 时另写一份给基线比对用。
+ * @param argumentCount 参数个数
+ * @param argumentValues 参数表：只认 --json-out <文件>，其余一律打印用法并返回 1
+ * @return int 0 表示没有任何自检失败；1 表示参数不认识或有自检失败——失败必须能从退出码看出来
+ */
 int main(int argumentCount, char **argumentValues)
 {
     std::string jsonOutputPath;
@@ -1822,15 +1839,12 @@ int main(int argumentCount, char **argumentValues)
 
     /**
      * @brief 收下事件就丢的下游：让异步队列的读数只含「投递 + 消费循环」，不含真实 IO
+     * @details 两处重写都是空实现，把消费端成本压到零，这样读数剩下的就是队列与唤醒本身：
+     *          write() 刻意不碰 event，flush() 没有缓冲可刷也留空。它是局部类型，只服务下面那条
+     *          log-async-enqueue 用例。
      */
     struct DiscardingSink final : Base::LogSink
     {
-        /**
-         * @brief 收下事件但不落地
-         * @details 重写 LogSink::write()：刻意什么都不做，把消费端成本压到零，
-         *          这样读数剩下的就是队列与唤醒本身。
-         * @param event 日志事件
-         */
         void write(const Base::LogEvent &event) override
         {
             static_cast<void>(event);
@@ -1863,12 +1877,13 @@ int main(int argumentCount, char **argumentValues)
     // 它付的钱应当只有「读一次等级」。这条盯住一个具体的退化：入口若先按 string_view 拷出消息体
     // 再去问等级，一条注定丢弃的记录也要为正文取一块堆；同一形状的分配判据由
     // tests/Base/Log/TestLogHotPathAllocations.cpp 的 FilteredOutLineIsAllocationFree 钉住
+    /**
+     * @brief 只数条数、不格式化也不写盘的下游
+     * @details 用「收到几条」当自检判据：被等级挡下的调用若一条都没落进来，说明量的确实是丢弃路径，
+     *          而不是「拷了正文再问等级」。此处刻意不进基线，理由同上；分配判据另有专门用例钉住。
+     */
     struct CountingSink final : Base::LogSink
     {
-        /**
-         * @brief 只数条数，不格式化也不写盘
-         * @param event 日志事件
-         */
         void write(const Base::LogEvent &event) override
         {
             static_cast<void>(event);

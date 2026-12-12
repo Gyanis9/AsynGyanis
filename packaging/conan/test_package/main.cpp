@@ -22,6 +22,15 @@
 #include <string>
 #include <string_view>
 
+/**
+ * @brief 消费方冒烟测试的入口：只判「只有包才知道的事」
+ * @details 每条判据都先红在编译或链接期，而不是等到线上第一次调用：响应头序列化验 Net 模块是否链上，
+ *          gzip 走一次真实压缩验外部依赖（zlib）是否随包带出，interfaceIndexOfName 逼链接器去拉
+ *          iphlpapi/libc 里那个实现（少声明一个系统库就在这里报未解析符号），TLS 头与上下文构造验
+ *          公开依赖的包含目录与库是否交给消费方。不碰事件循环：起服务器要跨线程驱动协程，
+ *          那是集成测试的事，放在冒烟测试里只会让它因为与本包无关的原因变红。
+ * @return int 0 表示每条判据都过；1 表示任一条不过（打印的那行写清是哪条）
+ */
 int main()
 {
     constexpr std::string_view kBody = "hello from a conan consumer";

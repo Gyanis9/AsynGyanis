@@ -103,6 +103,8 @@ namespace
     }
 
     /**
+     * @details 一步一个返回值：isOk 只回答这一条判据过没过；detail 收关键读数（端口、状态码、耗时、哈希），
+     *           失败时写清断在哪一环。main 再把它折成一行 JOURNEY_STEP 记录。
      * @brief 一步的结论
      */
     struct StepOutcome
@@ -112,6 +114,9 @@ namespace
     };
 
     /**
+     * @details 结果是机读的：每步打一行 JOURNEY_STEP=<名> RESULT=<PASS|FAIL|SKIP> DETAIL=<明细>，
+     *           末尾一行 JOURNEY_RESULT 给总数。明细里的换行在落笔前折成空格，否则一条记录会被撕成两行。
+     *           显式跳过只计数、不改退出码：跳过是「本环境造不出来」，不是失败。
      * @brief 机读报告：每步一行，最后一行给总数
      */
     class JourneyReport
@@ -203,11 +208,18 @@ namespace
     }
 
     /**
+     * @details 目录名带 steady_clock 计数，同机多次并跑也不会撞车。建不出来不当异常处理：构造记下
+     *           失败原因、path() 置空，调用方据此把依赖工作区的步骤记成失败。析构无条件 remove_all，
+     *           跑到一半崩掉也不留垃圾。
      * @brief 旅程临时目录：构造即建，析构即清
      */
     class JourneyTemporaryDirectory
     {
     public:
+        /**
+         * @brief 在系统临时目录下建一个本次运行专用的子目录
+         * @details 取临时目录或建目录失败都不抛异常：原因留在 failureReason()，path() 置空，isReady() 随之为假。
+         */
         JourneyTemporaryDirectory()
         {
             std::error_code             error;
@@ -226,6 +238,10 @@ namespace
             }
         }
 
+        /**
+         * @brief 递归删掉构造时建的那个目录
+         * @details 只在 path() 非空时动手；删除失败静默放过——这是收尾步骤，不该盖掉旅程本身的结论。
+         */
         ~JourneyTemporaryDirectory()
         {
             if (!m_path.empty())
@@ -238,6 +254,10 @@ namespace
         JourneyTemporaryDirectory(const JourneyTemporaryDirectory &)            = delete;
         JourneyTemporaryDirectory &operator=(const JourneyTemporaryDirectory &) = delete;
 
+        /**
+         * @brief 临时目录是否建好了
+         * @return bool 目录可用为真；取临时目录或建目录失败为假（原因见 failureReason）
+         */
         [[nodiscard]] bool isReady() const noexcept
         {
             return m_failureReason.empty();
@@ -259,6 +279,8 @@ namespace
     };
 
     /**
+     * @details 五份 PEM 全从命令行进来，本文件不生成证书：材料由夹具脚本准备。缺哪份就在 main 里
+     *           显式跳过依赖网络的步骤，而不是拿自签证书凑数——那样旅程过了也证明不了什么。
      * @brief 旅程要用的证书材料
      */
     struct JourneyMaterial
@@ -271,6 +293,8 @@ namespace
     };
 
     /**
+     * @details 处理器跑在服务器自己的循环线程上，旅程主体在另一条线程，跨线程只经这两个原子标志与
+     *           令牌桶交接：进入标志用来证明「慢响应确实进到了处理器里」，不是客户端在干等。
      * @brief 服务端处理器与客户端共享的状态
      */
     struct JourneyState
@@ -345,6 +369,8 @@ namespace
     }
 
     /**
+     * @details response 为空意味着本端就没拿到响应（连不上、握手失败、超时），原因在 failure；
+     *           elapsed 是墙钟时长，用来判超时类判据的窗口够不够宽。
      * @brief 一次出站 HTTP 调用的结论
      */
     struct HttpCall
@@ -458,6 +484,8 @@ namespace
     }
 
     /**
+     * @details 升级失败与回显失败分开记：isConnected 为假时，upgradeKind 说明是客户端把请求造错了
+     *           还是服务端按协议拒了；isEchoed 只在升级谈成之后才有意义。
      * @brief 一次 WebSocket 升级与回显的结论
      */
     struct WebSocketCall
@@ -692,6 +720,10 @@ namespace
     }
 
     /**
+     * @details 装配在构造里一次做完：解析回环地址、
+     * @details 装配在构造里一次做完：解析回环地址、造 HTTPS 服务器、装上校验客户端证书的 CA、设三条超时、
+     *           装路由、调度 start 任务，最后才起循环线程。任何一步失败都只记 m_failure 并把服务器置空，
+     *           构造函数本身不抛，调用方看 isBuilt() 决定接着跑还是整段记失败。
      * @brief 一台跑在自有循环线程上的 HTTPS 服务器
      */
     class JourneyServer
@@ -743,6 +775,11 @@ namespace
         JourneyServer(const JourneyServer &)            = delete;
         JourneyServer &operator=(const JourneyServer &) = delete;
 
+        /**
+         * @brief 停循环线程，再收尾服务器
+         * @details 顺序不能反：先让循环线程停手并退出，再 close 服务器——close 会销毁挂起的协程帧，
+         *          而这些帧仍挂在正跑着的循环上。
+         */
         ~JourneyServer()
         {
             // 顺序：先让循环线程停手并退出，再收尾服务器（close 会销毁挂起的协程帧）
@@ -757,7 +794,10 @@ namespace
             }
         }
 
-        /// 装配阶段是否成功（失败原因见 failureReason）
+        /**
+         * @brief 装配阶段是否成功
+         * @return bool 服务器对象建出来了为真；失败原因见 failureReason
+         */
         [[nodiscard]] bool isBuilt() const noexcept
         {
             return m_server != nullptr;
@@ -769,7 +809,10 @@ namespace
             return m_failure;
         }
 
-        /// start() 是否以异常收场
+        /**
+         * @brief start() 是否以异常收场
+         * @return bool 启动协程抛过异常为真；异常文本见 startFailureReason
+         */
         [[nodiscard]] bool startThrew() const noexcept
         {
             return m_startThrew.load(std::memory_order_acquire);
@@ -781,7 +824,10 @@ namespace
             return m_startFailure;
         }
 
-        /// 等到服务器真的进入接受循环
+        /**
+         * @brief 等到服务器真的进入接受循环
+         * @return bool 在 kStepTimeout 内进入为真；超时或装配失败为假
+         */
         [[nodiscard]] bool awaitRunning() const
         {
             return waitUntil([this]() { return m_server != nullptr && m_server->isRunning(); }, kStepTimeout);
@@ -793,7 +839,10 @@ namespace
             return m_server != nullptr ? m_server->listeningPort() : 0;
         }
 
-        /// 服务器是否还在接受连接
+        /**
+         * @brief 服务器是否还在接受连接
+         * @return bool 服务器存在且仍在跑为真
+         */
         [[nodiscard]] bool isRunning() const noexcept
         {
             return m_server != nullptr && m_server->isRunning();
@@ -1058,6 +1107,9 @@ namespace
     }
 
     /**
+     * @param material 命令行给到的证书材料集合
+     * @return bool 五条路径都非空且文件都存在为真；任一缺失为假
+     * @note 只查「在不在」，不查内容对不对：内容判据在各步的真连接里。
      * @brief 五份材料是否都在
      */
     bool isMaterialComplete(const JourneyMaterial &material)
@@ -1338,6 +1390,8 @@ namespace
     }
 
     /**
+     * @details 只留自检真正用得上的读数：网关是否在 listen 之后应答了、应答状态码与正文（正文里带
+     *           worker 序号与进程号，用来证明分摊形状）、以及最近一次自检失败原因。
      * @brief 多进程网关一步的读数
      */
     struct WorkerGatewayEvidence
@@ -1442,6 +1496,10 @@ namespace
     }
 
     /**
+     * @details 判据两侧必须是独立来源：一侧是构建时编进来的 ASYN_VERSION_STRING（包自己报的版本），
+     *           另一侧是 find_package 交给本消费者的 JOURNEY_EXPECTED_VERSION。没定义期望值时
+     *           （没走导出目标）退化成只看包自报版本，不算失败。
+     * @return StepOutcome isOk 为两版本相等；detail 带两侧版本
      * @brief 安装步：包里报的版本必须与 find_package 读到的版本一致
      */
     StepOutcome stepInstall()
@@ -1456,6 +1514,16 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 消费者旅程入口：把装出来的包能干的活串成一条机读链
+ * @details 先分流 worker 子进程（内部参数里没有证书材料，必须排在参数校验之前），再解析材料，跑三条
+ *          不依赖证书的本地步骤（数据库事务、配置加载、日志落盘）与多进程网关步，最后按材料齐全与否
+ *          决定网络步骤是真跑还是显式跳过。每步一行 JOURNEY_STEP，末尾 JOURNEY_RESULT 给总数。
+ *          缺料在默认档记 SKIP、加 --require-all 记 FAIL：本可制造却缺料算不算失败交给调用方定。
+ * @param argc 参数个数
+ * @param argv 参数表
+ * @return int 0 表示没有失败步；1 表示有失败步；2 表示参数写法不对
+ */
 int main(const int argc, char **argv)
 {
     // worker 分支必须排在参数校验之前：master 传给 worker 的只有内部参数，没有证书材料
