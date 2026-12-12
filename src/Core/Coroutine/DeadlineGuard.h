@@ -3,6 +3,7 @@
  * @brief 到点就把被监视对象关掉的看门狗：让挂在收发上的协程在时限到达时立刻收口
  * @author Gyanis
  * @date 2026-09-26
+ * @version 1.0.0
  * @copyright Copyright (c) . All rights reserved.
  */
 #pragma once

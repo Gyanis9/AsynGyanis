@@ -1,6 +1,10 @@
 /**
  * @file ExceptionPayload.h
  * @brief 三条异常链共享的载荷：抛出点快照与抛出点调用栈
+ * @author Gyanis
+ * @date 2026-09-29
+ * @version 1.0.0
+ * @copyright Copyright (c) . All rights reserved.
  */
 
 #pragma once

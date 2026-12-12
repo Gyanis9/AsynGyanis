@@ -3,6 +3,7 @@
  * @brief 多候选地址的并发连接竞赛：同时向解析出的候选发起连接，第一个连上的赢，其余当场收口
  * @author Gyanis
  * @date 2026-09-26
+ * @version 1.0.0
  * @copyright Copyright (c) . All rights reserved.
  */
 #pragma once

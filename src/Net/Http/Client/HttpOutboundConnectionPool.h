@@ -3,6 +3,7 @@
  * @brief 出站侧的 keep-alive 连接与按主机归组的连接池：一次请求一条连接的开销只付一次
  * @author Gyanis
  * @date 2026-09-25
+ * @version 1.0.0
  * @copyright Copyright (c) . All rights reserved.
  */
 #pragma once

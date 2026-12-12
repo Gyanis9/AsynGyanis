@@ -3,6 +3,7 @@
  * @brief PROXY 协议（v1 文本行与 v2 二进制块）的读侧解析：把负载均衡器交来的原始四层身份拆成地址对
  * @author Gyanis
  * @date 2026-09-26
+ * @version 1.0.0
  * @copyright Copyright (c) . All rights reserved.
  */
 #pragma once

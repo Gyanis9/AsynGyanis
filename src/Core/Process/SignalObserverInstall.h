@@ -1,3 +1,12 @@
+/**
+ * @file SignalObserverInstall.h
+ * @brief 把进程级信号观察者的构造与平台差异收进一个安装函数，调用方只关心「装上了没有」
+ * @author Gyanis
+ * @date 2026-10-22
+ * @version 1.0.0
+ * @copyright Copyright (c) . All rights reserved.
+ */
+
 #pragma once
 
 #include "Platform/System/SignalWatcher.h"

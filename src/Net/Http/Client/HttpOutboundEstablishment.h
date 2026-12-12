@@ -1,6 +1,10 @@
 /**
  * @file HttpOutboundEstablishment.h
  * @brief 出站连接池的「同一端点同时只建一次连」记账：领导者建连，后来者等它，醒来直接复用
+ * @author Gyanis
+ * @date 2026-09-26
+ * @version 1.0.0
+ * @copyright Copyright (c) . All rights reserved.
  */
 
 #ifndef ASYN_HTTP_OUTBOUND_ESTABLISHMENT_H

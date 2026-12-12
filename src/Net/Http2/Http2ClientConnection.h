@@ -3,6 +3,7 @@
  * @brief HTTP/2 客户端连接层：本端发前奏与 SETTINGS，按流提交请求并把响应组装回来
  * @author Gyanis
  * @date 2026-09-25
+ * @version 1.0.0
  * @copyright Copyright (c) . All rights reserved.
  */
 #pragma once
