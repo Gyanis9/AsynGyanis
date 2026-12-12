@@ -16,7 +16,12 @@ namespace AsynGyanis::Base
         /// URL-safe 字母表（RFC 4648 §5）：'-' 与 '_' 顶掉 '+' 与 '/'，因为后者在 URL 里另有含义
         constexpr std::string_view kBase64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-        /// 解码用的反向表：字母表外的字节为 -1，命中时为 0..63。256 项静态表把每字符一次线性查找换成一次下标读。
+        /**
+         * @brief 解码用的反向字母表：字母表外的字节为 -1，命中时为 0..63
+         * @details 256 项静态表把每字符一次线性查找换成一次下标读，代价是常驻 256 字节且必须
+         *          在编译期填好（这里用 constexpr 构造，因此整张表进只读段，运行期零初始化开销）。
+         *          表按所给字母表构建：标准表与 URL-safe 表各建一张，解码时按调用方选的变体取用。
+         */
         struct Base64DecodeTable
         {
             std::array<std::int8_t, 256> values{};

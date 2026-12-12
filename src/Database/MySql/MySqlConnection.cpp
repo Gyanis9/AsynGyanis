@@ -105,6 +105,10 @@ namespace AsynGyanis::Database
 
         /**
          * @brief MYSQL_RES 的自定义释放器，用来罩住「已 store_result、尚未交给结果集」这段所有权真空
+         * @details store_result 成功后句柄已经归本端所有，但结果集对象要到下一步才构造出来；
+         *          这中间任何一步失败（取字段元数据、分配包装对象）都必须有人 free_result，否则
+         *          每失败一次就漏一份结果集。把句柄先装进 unique_ptr 再交给结果集，这条路径上
+         *          就不存在「谁负责释放」的空档，代价是每一步都要多一次移动而不是裸指针传递。
          */
         struct ResultReleaser
         {

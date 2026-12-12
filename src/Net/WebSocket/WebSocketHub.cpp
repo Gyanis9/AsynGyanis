@@ -225,9 +225,13 @@ namespace AsynGyanis::Net
 
     Core::Task<void> WebSocketHub::drainMember(std::shared_ptr<Detail::WebSocketHubMember> member)
     {
-        // 「该成员的队列正在被写」这个标记也必须覆盖栈展开这一条路：写路径是业务给的回调，契约允许它抛
-        // （WebSocketPeer 的 FrameSender 就是这么交回失败的）。跨主题的互斥由 drainPeer 的对端级闩负责，
-        // 这一位只描述队列状态；若在抛出路径上漏复位，它会把「已无人写出」误报成「仍在写」，读现场的人会看错。
+        /**
+         * @brief 成员级「队列正在被写」标记的作用域卫兵
+         * @details 写路径是业务给的回调，契约允许它抛（WebSocketPeer 的 FrameSender 就是这么交回
+         *          失败的），所以复位必须落在析构里、覆盖栈展开这一条路。这一位只描述队列状态，
+         *          跨主题的互斥由 drainPeer 的对端级闩负责；若在抛出路径上漏复位，它会把「已无人
+         *          写出」误报成「仍在写」，读现场的人会看错。
+         */
         struct DrainScope
         {
             explicit DrainScope(Detail::WebSocketHubMember &target) : m_member(target)
@@ -307,9 +311,12 @@ namespace AsynGyanis::Net
             co_return;
         }
 
-        // 对端级闩同样必须覆盖栈展开这一条路：写路径是业务给的回调，契约允许它抛。
-        // 少了这道卫兵，isDraining 会永远留在 true——这个对端的所有主题此后都没人替它们写，
-        // 后来的发布只排队、涨到字节上界后整队被记成「队满丢弃」，面板给出的成因是错的
+        /**
+         * @brief 对端级「正在写」闩的作用域卫兵
+         * @details 与成员级卫兵同一个理由：写路径可抛，复位必须走析构。少了这道卫兵，
+         *          isDraining 会永远留在 true——这个对端的所有主题此后都没人替它们写，后来的
+         *          发布只排队、涨到字节上界后整队被记成「队满丢弃」，监控面板给出的成因是错的。
+         */
         struct PeerDrainScope
         {
             explicit PeerDrainScope(Detail::WebSocketHubPeerWriter &target) : m_writer(target)

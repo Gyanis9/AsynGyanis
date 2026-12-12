@@ -51,6 +51,10 @@ namespace AsynGyanis::Net
         /**
          * @brief 本线程复用的解压流与 16KiB 输出块缓冲，理由同 ReusableDeflateStream
          *        （含「位数变了必须重新 init」那一条）
+         * @details 逐消息新建 inflate 流要付一次字典与窗口分配，而 permessage-deflate 的消息
+         *          是连续来的，复用能把这份开销摊掉。复用的前提是参数不变：对端把 window_bits
+         *          或 memLevel 换掉时旧流的状态（尤其是已建立的 32KiB 窗口）与新参数不匹配，
+         *          必须重新 init，否则解出来的字节从某一处开始就是错的，且不报错。
          */
         struct ReusableInflateStream
         {
@@ -528,7 +532,13 @@ namespace AsynGyanis::Net
 
     namespace
     {
-        /// 一侧参数扫描的产出：四个参数的出现情况与取值；problem 非空表示这一侧本身不合法
+        /**
+         * @brief 一侧参数扫描的产出：四个参数的出现情况与取值
+         * @details 协商要同时看客户端与服务端两侧的 offer，而每侧都可能缺项、重复或给出非法值。
+         *          把「出现过没有」与「值是多少」分开记：缺项时要能回落到默认值，出现过但非法时
+         *          要整侧判失败（problem 非空）而不是悄悄回落。返回整份产出而非一对值，是为了让
+         *          调用方一次就判完「这一侧的参数规则是否满足」，不必再遍历一遍原始文本。
+         */
         struct ScanResult
         {
             bool               foundExtension{false}; ///< 找到了 permessage-deflate 元素

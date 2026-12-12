@@ -83,7 +83,12 @@ namespace AsynGyanis::Base
             return {buffer.data(), static_cast<std::string::size_type>(out - buffer.data())};
         }
 
-        /// 还原嵌套对象时的一条「剩余点分路径 → 取值」记录
+        /**
+         * @brief 还原嵌套对象时的一条「剩余点分路径 → 取值」记录
+         * @details 展平后的键是整条点分路径，重建嵌套对象就得按段前缀把它们归组；归组期间每个
+         *          待处理项要同时记住「剥掉已消费前缀后还剩什么」和「它对应哪个取值」。路径用
+         *          string_view 指回源键、不另存拷贝，因此本结构只在本次归组调用内有效。
+         */
         struct SectionEntry
         {
             std::string_view   remainingPath; ///< 剥掉段前缀后剩下的点分路径
