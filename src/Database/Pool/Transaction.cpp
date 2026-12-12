@@ -16,13 +16,26 @@ namespace AsynGyanis::Database
 {
     namespace
     {
-        /// 事务活动标志的跨线程读：查询线程与提交/回滚线程之间只靠这一处原子操作同步
+        /**
+         * @brief 事务活动标志的跨线程读：查询线程与提交/回滚线程之间只靠这一处原子操作同步
+         * @details 标志本体仍是 bool，靠 std::atomic_ref 就地补上原子语义：换成 std::atomic<bool>
+         *          会丢掉 Transaction 的默认赋值与移动语义，而这两处读写的全部需求只是「不撕裂、
+         *          有可见性」。acquire 配对写入侧的 release，读到假之后看到的成员状态都是收尾之后的值。
+         * @param flag 事务上的活动标志（此处是只读视角；const_cast 只为把它交给 atomic_ref）
+         * @return bool 事务是否仍处于活动态
+         */
         [[nodiscard]] bool readActiveFlag(const bool &flag) noexcept
         {
             return std::atomic_ref<bool>(const_cast<bool &>(flag)).load(std::memory_order_acquire);
         }
 
-        /// 事务活动标志的跨线程写
+        /**
+         * @brief 事务活动标志的跨线程写
+         * @details release 写入：置假之前的所有成员写入对随后读到假的线程可见，之后到达的查询
+         *          不会再把已收尾的连接当成活动事务来用。
+         * @param flag 事务上的活动标志
+         * @param value 新的活动状态
+         */
         void writeActiveFlag(bool &flag, const bool value) noexcept
         {
             std::atomic_ref<bool>(flag).store(value, std::memory_order_release);

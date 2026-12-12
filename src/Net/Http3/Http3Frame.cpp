@@ -160,7 +160,10 @@ namespace AsynGyanis::Net
                 return m_payload.size() - m_offset;
             }
 
-            /// 声明长度内的字节是否已用尽
+            /**
+             * @brief 声明长度内的字节是否已用尽
+             * @return bool 游标是否已走到载荷末尾（空载荷从一开始就是 true）
+             */
             [[nodiscard]] bool atEnd() const noexcept
             {
                 return m_offset >= m_payload.size();

@@ -427,6 +427,11 @@ namespace AsynGyanis::Net
         }
 
         // 本函数里早退的 co_return 有好几处，用作用域卫兵保证无论从哪条路退出都会复位标记
+        /**
+         * @brief flush 重入标记的作用域卫兵
+         * @details 用卫兵而不是在每条 co_return 前手动复位：本函数有六七处早退，漏一处的后果是这条
+         *          连接此后再也不 flush。协程帧销毁时析构同样会跑到，标记不会卡死。
+         */
         struct FlushScope
         {
             explicit FlushScope(bool &isFlushing) : m_isFlushing(isFlushing)

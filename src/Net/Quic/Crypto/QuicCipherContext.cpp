@@ -19,6 +19,11 @@ namespace AsynGyanis::Net
             ThreadCipherContext(const ThreadCipherContext &)            = delete;
             ThreadCipherContext &operator=(const ThreadCipherContext &) = delete;
 
+            /**
+             * @brief 线程退出时释放这份上下文
+             * @details 不做「用完归还」：上下文与线程同寿命，随 thread_local 析构正好覆盖全部使用点，
+             *          调用方无需配对释放，也就没有漏放的可能。
+             */
             ~ThreadCipherContext()
             {
                 if (m_context != nullptr)

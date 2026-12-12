@@ -432,6 +432,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 单个字节区间的解析结果
+         * @details 用「含起点、含终点」的闭区间：Range 头本身就是闭区间语义（`bytes=0-99` 是 100 字节），
+         *          存成半开就得在解析与组装两处来回换算，多一处出错机会。字段用 uintmax_t 是为了
+         *          装得下文件长度；越界与否由解析侧判完再填，这里不再做饱和。
          */
         struct ByteRange
         {
@@ -701,6 +704,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 一个待列出的目录条目
+         * @details 一次 stat 就把页面上要显示的列全取齐，列表渲染不再逐条回查文件系统。目录的
+         *          字节数按 0 报：递归算子树的代价随目录规模放大，而页面本来也不显示这个数。
          */
         struct DirectoryEntry
         {
@@ -1057,7 +1062,12 @@ namespace AsynGyanis::Net
             }
         }
 
-        /// 一份预压缩变体的三件事实：副本文件、它的元数据、要写进 `Content-Encoding` 的算法名
+        /**
+         * @brief 一份预压缩变体的三件事实：副本文件、它的元数据、要写进 `Content-Encoding` 的算法名
+         * @details 三件事实打包成一个返回值，是因为它们必须来自同一次查询：拆开取的话，副本在两次
+         *          查询之间被删除，长度与验证器就会指向一个已经不存在的文件。
+         *          encodingName 是静态字面量的视图，寿命跟着 `Detail::kCompressionCodecs` 走，不拷贝。
+         */
         struct PrecompressedVariant
         {
             std::filesystem::path   path;         ///< 实际发出去的那份字节所在的文件
@@ -1117,7 +1127,12 @@ namespace AsynGyanis::Net
             return std::nullopt;
         }
 
-        /// RFC 9842 的两条判定结果：本请求能不能用字典发 dcz、本响应是不是字典文件自身
+        /**
+         * @brief RFC 9842 的两条判定结果：本请求能不能用字典发 dcz、本响应是不是字典文件自身
+         * @details 用两个 bool 而不是一个枚举：两者可以同时为真（对字典文件自己的请求也要带
+         *          `Use-As-Dictionary`），写成一个枚举就得再编一个「两者都真」的取值，
+         *          而调用方本来就是在两个独立分支里各问一次。
+         */
         struct DictionaryNegotiation
         {
             bool dictionaryMatches{false};        ///< 连接是 TLS 且请求哈希与本端字典逐字节相等

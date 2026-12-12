@@ -23,7 +23,12 @@ namespace AsynGyanis::Core::Hkdf
         /// 零长输入也要给参数一个有效地址（octet string 不接受空指针）；长度仍按原始视图上报，不参与计算
         std::uint8_t g_emptyOctet = 0;
 
-        /// 取进程级共享的 HKDF 提供方算法：成功才缓存，取不到留给下一次重试；EVP_KDF 只读，上下文由 EVP_KDF_CTX_new 自持引用
+        /**
+         * @brief 取进程级共享的 HKDF 提供方算法
+         * @details 成功才缓存，取不到留给下一次重试；EVP_KDF 只读，上下文由 EVP_KDF_CTX_new 自持引用。
+         *          并发首取由 compare_exchange 决出安装者，落败的一方把自己 fetch 到的引用还回去。
+         * @return EVP_KDF * 共享算法对象；提供方未载入时为 nullptr
+         */
         [[nodiscard]] EVP_KDF *sharedHkdfAlgorithm() noexcept
         {
             // 失败不缓存：提供方可能下一次才载入，内存压力也可能恢复；两条线程同时首取时

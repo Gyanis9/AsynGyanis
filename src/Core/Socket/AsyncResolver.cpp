@@ -46,7 +46,12 @@ namespace AsynGyanis::Core
         /// 缓存条数上界：解析必须能继续，缓存不能吃掉内存
         constexpr std::size_t kMaximumCacheEntryCount = 256U;
 
-        /// 一条缓存：解析出来的地址与它的到期时刻
+        /**
+         * @brief 一条缓存：解析出来的地址与它的到期时刻
+         * @details 只存「已排好序、可直接交给调用方」的最终地址表，不存 getaddrinfo 的原始 addrinfo
+         *          链：原始链要让每条读路径自己再走一遍筛选与排序，缓存也就白存了。
+         *          到期时刻用 steady_clock：墙上时钟被校准或改时区时，缓存不该跟着提前失效或永不失效。
+         */
         struct CacheEntry
         {
             std::vector<InetAddress>              addresses; ///< 解析结果（IPv4 在前、IPv6 在后）
@@ -164,6 +169,10 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 解析任务的状态：后台线程与协程之间通过它交换结果与句柄
+         * @details 它的寿命比两边都长：等待方先走（帧销毁）或解析线程先走（投回唤醒后结束）都只
+         *          掉一份引用，最后松手的一方负责销毁。跨线程的字段都是原子的；addresses 本身不加锁，
+         *          因为它只在「线程写完、读者被唤醒之后」被读，而那次唤醒由 callerHandle 的
+         *          exchange 建立了先后关系。
          */
         struct ResolveState
         {
@@ -317,7 +326,13 @@ namespace AsynGyanis::Core
         }
         // await_suspend 里先存句柄再启线程 —— 保证线程要么看不到 callerHandle 的旧值、
         // 要么看到刚设好的新值，永远不存在「postRemote 跑完但句柄还没设进来」的竞态
-        /// 停止回调的落点：请求取消时把等待方叫醒；线程安全，交给 postRemote 投回循环
+        /**
+         * @brief 停止回调的落点：请求取消时把等待方叫醒
+         * @details 停止回调在任意线程上跑（request_stop 就在调用者线程），而协程帧只能由该循环
+         *          线程碰，所以这里只置位，把唤醒投回循环执行。投递可能抛出（循环已停），那种情况下
+         *          等待方随后会随帧销毁，不需要第二条唤醒路径。
+         *          持有 shared_ptr 而不是裸指针：回调执行期间等待器可能正在析构。
+         */
         struct StopWake
         {
             EventLoop                    *loop;
@@ -337,6 +352,13 @@ namespace AsynGyanis::Core
             }
         };
 
+        /**
+         * @brief resolve 的等待器：挂起期间占名额、起线程、挂时限并注册取消
+         * @details 所有「失败也要收尾」的路径都在 await_suspend 里当场结清并返回 false（就地恢复、
+         *          结果为空表）：noexcept 函数里抛出即 terminate，不能把失败留给后续语句。
+         *          析构次序是硬要求——先注销停止回调（它可能正在别的线程执行）、再收定时任务
+         *          （从 TimerQueue 摘除）、最后置空 callerHandle；颠倒一步就留下「唤醒已释放的帧」的窗口。
+         */
         struct ResolveAwaiter
         {
             EventLoop                                  &targetLoop;

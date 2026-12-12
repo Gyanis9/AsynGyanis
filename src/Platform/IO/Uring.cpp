@@ -46,6 +46,12 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 提交一次系统调用形态的 io_uring_enter
+         * @details 直接走 syscall 而不是 liburing：只用到 enter 这一个入口，为它引入一份库依赖
+         *          还要多一层版本兼容。
+         * @param ringFileDescriptor io_uring_setup 返回的环形描述符
+         * @param toSubmit 本次要提交的 SQE 个数
+         * @param minimumComplete 至少等到几个完成事件再返回（0 表示不等待）
+         * @param flags IORING_ENTER_GETEVENTS 等进入标志
          * @return 非负返回值为内核实际消费/唤醒的数量；-1 表示失败（errno 已置位）
          */
         long enterRing(const int ringFileDescriptor, const unsigned toSubmit, const unsigned minimumComplete, const unsigned flags)

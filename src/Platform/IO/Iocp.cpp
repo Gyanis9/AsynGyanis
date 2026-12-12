@@ -19,7 +19,13 @@ namespace AsynGyanis::Platform
         /// AcceptEx 的本地/对端地址缓冲：两端各预留 sockaddr_in6 加 16 字节（Microsoft 文档给出的算法）
         constexpr std::size_t kAcceptAddressBufferByteCount = 2 * (sizeof(sockaddr_in6) + 16);
 
-        /// 把 int 描述符还原成 HANDLE（CancelIoEx 等接受 HANDLE 的接口用）
+        /**
+         * @brief 把 int 描述符还原成 HANDLE
+         * @details 只做位宽转换，不转换所有权：CancelIoEx 等接口按 HANDLE 收参，而 SOCKET 本就是
+         *          句柄值的另一种写法，借用而非接管。
+         * @param socketHandle 套接字描述符
+         * @return HANDLE 同一对象的 HANDLE 形式，仍由原描述符持有
+         */
         HANDLE toHandle(const SOCKET socketHandle) noexcept
         {
             return reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(socketHandle));
@@ -64,6 +70,12 @@ namespace AsynGyanis::Platform
         }
     } // namespace
 
+    /**
+     * @brief 一个方向上的完成探针：内核回写完成信息的那块重叠结构
+     * @details OVERLAPPED 必须是首成员——完成通知里内核给出的就是它的地址，实现靠这个固定偏移把
+     *          上下文找回。读写各用一份：两者的完成含义不同（一个问「缓冲放得下吗」，一个报
+     *          「连上了吗」），共用一个结构会让完成通知分不清是谁的。
+     */
     struct Iocp::ProbeContext
     {
         OVERLAPPED    overlapped{};   ///< 必须是第一个成员：完成通知给出的就是它的地址
@@ -71,6 +83,13 @@ namespace AsynGyanis::Platform
         std::uint32_t direction{0};   ///< EPOLLIN（读/AcceptEx 探针）或 EPOLLOUT（写探针）
     };
 
+    /**
+     * @brief 一个已注册套接字的全部状态：探针、事件位与待取走的结果
+     * @details 注册时分配一次、指针在完成通知里当身份用；注销后不立刻释放而是移进墓地表，因为
+     *          内核可能还有完成通知在队里引用它，提前释放就是释放后使用。
+     *          这里的多个 int 字段用 -1 表示「未知」而不是 std::optional：它们处在每次等待的热路径上，
+     *          拉成 optional 只会多一层判活，省不下什么。
+     */
     struct Iocp::SocketState
     {
         SOCKET        socketHandle{INVALID_SOCKET}; ///< 被注册的套接字
