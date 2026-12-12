@@ -47,8 +47,6 @@ SCOPE_OPEN_PATTERN = re.compile(
 ACCESS_LABEL_PATTERN = re.compile(r"\b(public|private|protected)\s*:")
 # 前导属性标记（可连续多条）：判定声明起手时先剥掉它们，条目文本里保留原文
 LEADING_ATTRIBUTE_PATTERN = re.compile(r"^(?:\s*\[\[.*?\]\])+")
-LINE_COMMENT_PATTERN = re.compile(r"//[^\n]*")
-BLOCK_COMMENT_PATTERN = re.compile(r"/\*.*?\*/", re.DOTALL)
 PREPROCESSOR_PATTERN = re.compile(r"^[ \t]*#[^\n]*\n", re.MULTILINE)
 
 
@@ -74,11 +72,46 @@ def trackedPublicHeaders():
 
 
 def stripNonCode(text):
-    """剥掉注释与预处理指令：两者都不算接口面（注释改了不该惊动这道门）。"""
+    """剥掉注释与预处理指令：两者都不算接口面（注释改了不该惊动这道门）。
 
-    text = BLOCK_COMMENT_PATTERN.sub(" ", text)
-    text = LINE_COMMENT_PATTERN.sub(" ", text)
-    return PREPROCESSOR_PATTERN.sub("\n", text)
+    必须单趟从左到右扫，不能先按正则消块注释再消行注释：行注释里出现的 "/static/*"
+    这类片段会被块注释正则从 "/*" 起一路吃到远处真正闭合的 "*/"，把中间的声明整段吞掉。
+    这样漏掉的声明不会报 removed（基线里有、现值里也没有），而是无声消失，门就失效了。
+    扫的时候要认字符串与字符字面量，否则 "//" 或 "/*" 出现在字面量里会被误当注释起点；
+    数字分隔符（30'000）里的单引号不是字符字面量起点，按前一个字符是否为字母数字判掉。
+    """
+
+    stripped = []
+    index = 0
+    total = len(text)
+    while index < total:
+        character = text[index]
+        following = text[index + 1] if index + 1 < total else ""
+        if character == "/" and following == "/":
+            newline = text.find("\n", index)
+            index = total if newline < 0 else newline
+            stripped.append(" ")
+            continue
+        if character == "/" and following == "*":
+            closing = text.find("*/", index + 2)
+            index = total if closing < 0 else closing + 2
+            stripped.append(" ")
+            continue
+        if character == '"' or character == "'":
+            if character == "'" and index > 0 and (text[index - 1].isalnum() and (index + 1 >= total or text[index + 1].isalnum())):
+                stripped.append(character)
+                index += 1
+                continue
+            cursor = index + 1
+            while cursor < total and text[cursor] != character:
+                cursor += 2 if text[cursor] == "\\" else 1
+            cursor = min(cursor + 1, total)
+            stripped.append(text[index:cursor])
+            index = cursor
+            continue
+        stripped.append(character)
+        index += 1
+    return PREPROCESSOR_PATTERN.sub("\n", "".join(stripped))
 
 
 def splitDeclarations(text):
@@ -208,10 +241,66 @@ def readExistingBaseline():
     return version, entries
 
 
+def selfTest():
+    """钉住「剥注释不许吃掉声明」这条契约：回归用例只有一条，但正是曾经漏过的那条。
+
+    行注释里写 "/static/*" 时，任何「先正则消块注释、再消行注释」的做法都会从 "/*" 起
+    一路吃到后面某处 "*/"，把夹在中间的声明整段吞掉；吞掉的声明既不会出现在 added 里，
+    也不会出现在 removed 里，等于这道门对那片代码永久失明。
+    """
+
+    # 这段源码照抄真实事故的形态：行注释里出现 "/static/*"，后面才有一处真正闭合的
+    # 块注释。任何「先正则消块注释、再消行注释」的实现都会从行注释里的 "/*" 吃到下面那个
+    # "*/"，把夹在中间的 kWildcardParameterName 整条声明吞掉。
+    source = (
+        "#pragma once\n"
+        "namespace Demo\n"
+        "{\n"
+        "    // 注册 \"/static/*\" 时捕获剩余路径；这里出现的 /* 不是块注释起点\n"
+        "    /// @brief 通配参数名\n"
+        '    inline constexpr std::string_view kWildcardParameterName = "*";\n'
+        "\n"
+        "    /**\n"
+        "     * @brief 路由表\n"
+        "     */\n"
+        "    class Router\n"
+        "    {\n"
+        "    public:\n"
+        "        void addRoute(const std::string &pattern);\n"
+        "    };\n"
+        "}\n"
+    )
+    declarations = filterDeclarations(splitDeclarations(stripNonCode(source)))
+    required = [
+        "class Router",
+        "void addRoute(const std::string &pattern)",
+        'inline constexpr std::string_view kWildcardParameterName = "*"',
+        "namespace Demo",
+    ]
+    missing = [item for item in required if item not in declarations]
+    if missing:
+        print("API_BASELINE_SELFTEST=FAIL 漏掉的声明：" + "、".join(missing))
+        return 1
+
+    # 反证：字符串字面量里的 // 与 /* 不是注释起点，吞掉它们同样会让声明对不上
+    literalSource = 'inline constexpr std::string_view kUrl = "http://example/*x*/";\n'
+    literalDeclarations = filterDeclarations(splitDeclarations(stripNonCode(literalSource)))
+    if not any("kUrl" in item for item in literalDeclarations):
+        print("API_BASELINE_SELFTEST=FAIL 字符串字面量里的注释标记被当成了注释")
+        return 1
+
+    print("API_BASELINE_SELFTEST=OK")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="把当前实测的公开面写成基线（公开面变化后随时可重录，不要求抬版本号）")
+    parser.add_argument("--self-test", action="store_true", help="只跑内联的剥注释/切声明回归用例，不读仓库文件")
     arguments = parser.parse_args()
+
+    if arguments.self_test:
+        return selfTest()
 
     versionMatch = CMAKE_VERSION_PATTERN.search(CMAKE_FILE.read_text(encoding="utf-8"))
     if versionMatch is None:

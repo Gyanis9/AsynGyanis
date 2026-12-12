@@ -2,7 +2,7 @@
 # 一行一条「头文件相对路径<TAB>规范化声明」，整体排序，不含时间戳与绝对路径。
 # 排除名单来自 cmake/AsynGyanisInstall.cmake 里 install(DIRECTORY src/ …) 的 EXCLUDE 项，现读不抄。
 # version=1.0.0
-# headers=311 entries=9247
+# headers=311 entries=9250
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64Decode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::optional<std::string> base64UrlDecode(std::string_view text) noexcept
 src/Base/Coding/Base64.h	[[nodiscard]] ASYN_BASE_API std::string base64Encode(std::string_view bytes)
@@ -950,7 +950,6 @@ src/Core/EventLoop/EventLoop.h	bool isRunning
 src/Core/EventLoop/EventLoop.h	bool stoppedByFailure
 src/Core/EventLoop/EventLoop.h	class ASYN_CORE_API EventLoop
 src/Core/EventLoop/EventLoop.h	class ASYN_CORE_API WorkloadScope
-src/Core/EventLoop/EventLoop.h	class IoWatcher
 src/Core/EventLoop/EventLoop.h	class IoWatcher
 src/Core/EventLoop/EventLoop.h	enum class LoopPhase : std::uint8_t
 src/Core/EventLoop/EventLoop.h	explicit WorkloadScope(const char *workloadName) noexcept
@@ -4712,7 +4711,9 @@ src/Net/Http/Routing/Router.h	bool isWildcard
 src/Net/Http/Routing/Router.h	bool m_isVirtualHostTable
 src/Net/Http/Routing/Router.h	bool streaming
 src/Net/Http/Routing/Router.h	bool streaming
+src/Net/Http/Routing/Router.h	class ASYN_NET_API Router
 src/Net/Http/Routing/Router.h	const Router *findHostTable(const std::string &hostKey) const
+src/Net/Http/Routing/Router.h	inline constexpr std::string_view kWildcardParameterName = "*"
 src/Net/Http/Routing/Router.h	namespace AsynGyanis::Net
 src/Net/Http/Routing/Router.h	static bool isLiteralPath(std::string_view path)
 src/Net/Http/Routing/Router.h	static bool matchesPattern(const PatternRoute &route, std::string_view requestPath, PathParameters *collectedParameters)
@@ -6435,6 +6436,8 @@ src/Net/Http3/Qpack.h	void restartFieldLineScratch() noexcept
 src/Net/Http3/Qpack.h	void subtractBlockingSectionCount(std::uint64_t streamId) noexcept
 src/Net/Http3/Qpack.h	~QpackDecoder() = default
 src/Net/Http3/Qpack.h	~QpackEncoder() = default
+src/Net/Http3/QpackStaticTable.h	[[nodiscard]] ASYN_NET_API std::size_t findQpackStaticTableIndex(std::string_view name, std::string_view value) noexcept
+src/Net/Http3/QpackStaticTable.h	[[nodiscard]] ASYN_NET_API std::size_t findQpackStaticTableNameIndex(std::string_view name) noexcept
 src/Net/Http3/QpackStaticTable.h	inline constexpr std::array<QpackStaticTableEntry, kQpackStaticTableEntryCount> kQpackStaticTable
 src/Net/Http3/QpackStaticTable.h	inline constexpr std::size_t kQpackStaticTableEntryCount = 99
 src/Net/Http3/QpackStaticTable.h	inline constexpr std::size_t kQpackStaticTableNoIndex = static_cast<std::size_t>(-1)
