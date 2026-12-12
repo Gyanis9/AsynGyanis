@@ -429,6 +429,10 @@ namespace AsynGyanis::Net
     private:
         /**
          * @brief receive() 的等待体：等一条排队中的帧，或等连接收口
+         * @details 等待体不持有队列，只认 peer 指针，醒来时自己去取队首帧：交付与收口两条唤醒路径
+         *          因此共用同一份结论，不必把帧搬进等待体。
+         * @note 与 TimedDeliveryAwaiter 的分工：这里没有时限，只等交付或收口；要时限的调用方走
+         *       receiveFor()，由那边保证两条唤醒来源只恢复一次。
          */
         class DeliveryAwaiter
         {
@@ -484,6 +488,8 @@ namespace AsynGyanis::Net
 
             /**
              * @brief 队列非空、连接已收口或时限已到时就地完成
+             * @return true 可立即取结果；false 需要挂起等票据被投回循环
+             * @note 时限为 0 或负数的调用方在这里就得到空帧，不会白跑一趟定时器。
              */
             [[nodiscard]] bool await_ready() noexcept;
 

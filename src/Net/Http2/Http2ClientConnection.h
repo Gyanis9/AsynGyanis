@@ -30,7 +30,14 @@
 
 namespace AsynGyanis::Net
 {
-    /// HTTP/2 客户端收到的响应：伪头与普通头分开留，正文按 DATA 拼回
+    /**
+     * @brief HTTP/2 客户端收到的响应：伪头与普通头分开留，正文按 DATA 拼回
+     * @details 状态码单独留一格、headers 只装非伪头：伪头是路由用的元数据，和业务关心的字段混在一起，
+     *          调用方每次都要自己跳过 `:` 开头的名字。trailers 再分一档，是因为「请求时就定的属性」与
+     *          「收完正文才知道的结果」语义不同，合并就再也分不开。
+     * @note isAnyByteReceived / isAnyByteSent / isGuaranteedUnprocessed 三个布尔是重放安全的判据：
+     *       连接池据此决定复用连接时能不能把请求重发一次，判错会把非幂等请求做两遍。
+     */
     struct ASYN_NET_API Http2ClientResponse
     {
         int                                              statusCode{0}; ///< :status 的值；0 表示没拿到响应
@@ -100,8 +107,14 @@ namespace AsynGyanis::Net
          */
         static constexpr std::size_t kDefaultMaximumResponseBodyBytes = 8ull * 1024 * 1024;
 
-        /// 本端的接收能力：窗口、帧上限与头列表上限既写进 SETTINGS 通告给对端，也被本端自己守住；
-        /// 其余三项是本端内部的闸门（头块缓冲、正文胃口、开流配额），不对外承诺
+        /**
+         * @brief 本端的接收能力：窗口、帧上限与头列表上限既写进 SETTINGS 通告给对端，也被本端自己守住
+         * @details 前三项是对外承诺，后三项是本端内部的闸门（头块缓冲、正文胃口、开流配额），不对外通告。
+         *          同一个数既写进 SETTINGS 又交给解码器，因此必须同源——写成两份就一定会漂移，而漂移的表现是
+         *          「通告得比本端能收的多」，对端的合法头块在本地被判错。
+         * @note 填 0 在各格上的含义不同：头列表填 0 表示任何字段都不许通过，正文上限填 0 表示不限，
+         *       开流额度填 0 则会被构造拒掉（一条流都提不出来）。
+         */
         struct Config
         {
             std::uint32_t initialWindowByteCount{64u * 1024}; ///< 本端愿意为一条流缓冲多少未读正文字节
@@ -240,8 +253,12 @@ namespace AsynGyanis::Net
          */
         void close() noexcept;
 
-        /// 通路是否还能用来提新请求：没被对端收掉、没被本端判死或关掉，且对端没通告收尾
-        /// （RFC 9113 §6.8：收到 GOAWAY 之后不得再在这条连接上开新流，故这条连接对池而言已经用完了）
+        /**
+         * @brief 通路是否还能用来提新请求：没被对端收掉、没被本端判死或关掉，且对端没通告收尾
+         * @details RFC 9113 §6.8：收到 GOAWAY 之后不得再在这条连接上开新流，故这条连接对池而言已经用完。
+         *          已开的流不受影响，仍会跑完——「不能再提新请求」不等于「连接死了」。
+         * @return true 还能提新流；false 只说明对池不可用，不代表在途流已被打断
+         */
         [[nodiscard]] bool isHealthy() const noexcept;
 
         /// 在途（已提出、还没收齐）的流条数：连接池据此判断这条连接是不是正被人用着
@@ -320,7 +337,13 @@ namespace AsynGyanis::Net
             std::uint32_t          m_streamId;   ///< 等的那条流
         };
 
-        /// 一条在途请求的收包状态。窗口与头块片段按流记：同一条连接上并发跑几条时，各自的账不能互相顶
+        /**
+         * @brief 一条在途请求的收包状态。窗口与头块片段按流记：同一条连接上并发跑几条时，各自的账不能互相顶
+         * @details 头块可能跨 HEADERS + CONTINUATION，因此「攒到一半的头块字节」必须按流存——连接级共享
+         *          一份时，两条流交错到达就会把两个头块拼成一团。isPendingEndStream 同理：END_STREAM 允许
+         *          落在 HEADERS 上而字段块由随后的 CONTINUATION 补齐（§6.10、§8.8.5），这一位要留到收完。
+         * @note 格数偏多是状态机在这里摊平的代价：换来的是收包路径上没有分支查询表，每帧只看本流记录。
+         */
         struct PendingStream
         {
             std::uint32_t       streamId{0};

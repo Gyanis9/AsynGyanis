@@ -79,6 +79,10 @@ namespace AsynGyanis::Core
      *       槽位在跑，被放弃的槽位静默满 `10 × crashLoopWindow` 后会重新纳入一次补位尝试（崩计数
      *       清零）——给「配置被改好」「依赖恢复」这类外部修复留一条回去的路，同时不让它每轮都试。
      *       导出的指标 `asyn_worker_slots_given_up` 是累计放弃次数，重新纳入不会把它减回去。
+     * @details 本类只做编排，不碰业务监听面：监听套接字在 POSIX 上由各 worker 自己 bind（SO_REUSEPORT
+     *          分摊），在 Windows 上由 master 交下去——因此同一份配置在两个平台形状不同，这一点被刻意
+     *          收进 Configuration 而不藏在构造函数里。代价是本类无法提供「整池就绪」的强保证：进程起来了
+     *          不等于端口能应答，最终判断权留给调用方（见 Configuration::onAllWorkersRunning）。
      */
     class ASYN_CORE_API WorkerSupervisor
     {
@@ -98,6 +102,10 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 编排参数
+         * @details 十七格按「启动什么、多久判死、怎么补、如何交接」四组排列，且每格都能在配置层被改：
+         *          这几个取值没有一个是「内部实现细节」——退避基准、崩溃窗口与放弃阈值直接决定一个坏
+         *          worker 会拖多久，因此必须由部署方而非代码定。
+         * @note workerCount 必须大于 1：等于 1 时直接用单进程跑，多一层编排只会多一层可失败的东西。
          */
         struct Configuration
         {
@@ -288,6 +296,10 @@ namespace AsynGyanis::Core
     private:
         /**
          * @brief 一个被跟踪的 worker
+         * @details 句柄、启动时刻与崩溃计数是「判死与补位」的全部依据；心跳那两格同属编排线程私有，
+         *          不需要同步（见 isHeartbeatFresh）。
+         * @note lastHeartbeatAt 用 optional 而不是「本窗口读到过没有」的布尔：布尔表达会输掉相位赛跑
+         *       （判据落到设计意图上而不是采样时刻上）。
          */
         struct Worker
         {
@@ -402,7 +414,11 @@ namespace AsynGyanis::Core
         /// 收掉某个槽位的心跳管道读端（重起前、放弃时、收尾时共用；关 -1 是空操作）
         void closeWorkerHeartbeatPipe(Worker &worker) noexcept;
 
-        /// 一轮槽位扫描的读数：在跑的个数与已放弃的个数
+        /**
+         * @brief 一轮槽位扫描的读数：在跑的个数与已放弃的个数
+         * @details 两类个数分开数，是因为处置不同：在跑个数发布到观察者读的原子量上，已放弃个数只用来
+         *          判整池是否已被放弃（那时 run() 提前返回）。
+         */
         struct SlotScanResult
         {
             std::size_t runningCount{0}; ///< 句柄有效且在跑的槽位数

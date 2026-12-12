@@ -38,6 +38,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 授权码客户端的取值
+     * @details 七格只描述「怎么走这条路」，不存任何会话状态：state 与 PKCE verifier 是每次
+     *          beginAuthorization() 现生成、由调用方保存的，不进这里。这样同一个客户端对象可以
+     *          连发多次授权而不会因为共用一份 state 互相踩。
+     * @note clientSecret 留空即公开客户端：换取时不发 Basic 头，安全性全部押在 PKCE 上（RFC 7636）。
+     *       requestTimeout 只管单次 HTTP 往返，不含用户停在授权页上的那段时间。
      */
     struct OAuthAuthorizationCodeOptions
     {
@@ -52,6 +57,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次待用户确认的授权请求（beginAuthorization 的产物）
+     * @details 三格必须由调用方保管到换取那一刻：state 是回调的 CSRF 判据，verifier 是 PKCE 的另一半，
+     *          url 只在打开浏览器时用一次。按值交回而不是记在客户端里，本件因此无状态，也不会在
+     *          「同时有两次授权在进行」时把两组的材料搅在一起。
+     * @note verifier 是机密：不要写进日志，也不要落到子进程读得到的地方。
      */
     struct OAuthAuthorizationRequest
     {
@@ -62,6 +71,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 回调里取回的一次授权响应（parseCallback 的产物）
+     * @details 成功与失败共用一张表：失败回调里 code 为空、error 非空，成功则相反。两者都为空时
+     *          parseCallback() 当场按协议不符拒掉，因此「回来了但什么都没带」不会被猜成一次授权。
+     * @note state 是回显值，必须与发起时那一份逐字比对，只判非空挡不住 CSRF。
      */
     struct OAuthAuthorizationCallback
     {

@@ -53,6 +53,11 @@ namespace AsynGyanis::Net
     public:
         /**
          * @brief 出口参数
+         * @details 四格都是「给不出就拒」的强约束，构造期一次校验完：endpoint 决定报文去哪、
+         *          exportInterval 决定生产线等多久才被推动一次、requestTimeout 要罩住连接与收响应全过程、
+         *          extraHeaders 会被原样拼进出站请求行以下的头部。它们没有 epoll 那样的运行时兜底，
+         *          配错只能表现为「采集端一直收不到」或「一直看不出来」，因此宁可在构造时抛。
+         * @note 时间两格都必须为正：0 或负数在定时器与超时语义里没有合法解释，会被当成「立刻到期」。
          */
         struct Configuration
         {

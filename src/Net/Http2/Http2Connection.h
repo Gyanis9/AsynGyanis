@@ -173,6 +173,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 从对端收到的一段正文（DATA 帧的应用数据），或一枚尾部头块收尾时的那条收口信号
+     * @details 正文片与尾部头块共用这一条事件通道：尾部头块必须自带 END_STREAM（RFC 9113 §8.1），
+     *          「正文收齐」与「尾部字段到齐」天然是同一时刻，再造一条通道反而要排先后。代价是调用方
+     *          必须先看 trailerFields 再消费 data。
+     * @note flowControlByteCount 记的是线上占用而不是 data.size()：padding 也计入（§6.9.1），
+     *       归还额度必须按它报量，否则对端窗口会慢慢漏光。
      */
     struct ASYN_NET_API Http2ReceivedData
     {
@@ -610,6 +615,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 账本里的一条流：含已终止的流，用于区分「忽略」与「判错」
+         * @details 已终止的流留在表里而不是删掉：§5.1 对落在已终止流上的帧分三种处置（忽略、回
+         *          RST_STREAM、连接错误），没有记录就分不清这条流是「从没开过」还是「开过并已结束」。
+         * @note 发送缓冲用游标推进而不是每帧整段搬移（pendingDataOffset），已消费过半才压缩一次，
+         *       整条队列摊销 O(1)；记录数受已用流号与并发上限约束，不会无限增长。
          */
         struct StreamRecord
         {

@@ -91,6 +91,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 一条正在流式写出响应的流（startChunkedResponse + writeChunk 那条路）
+         * @details 用 shared_ptr 持有而不是像请求记录那样放进 map 里值语义保存：生产者手里那份必须活过
+         *          map 条目——流被 dropRequest 摘掉之后，生产者醒来读到的是 isStreamClosed，而不是
+         *          指向已释放记录的悬空指针。这几个布尔因此是生产者唯一的「外界状态」。
          * @note 正文是一段一段推给连接层的，本结构只记「响应头上线没有、写完没有、流还在不在」；
          *       还挂在连接层里没交出去的字节由 `Http3Connection::pendingOutputByteCount` 给出
          */
@@ -198,6 +201,7 @@ namespace AsynGyanis::Net
         /**
          * @brief 是否「已通告排空且手上没活」：承载层据此可以收掉这条连接
          * @details 两个条件都要——只看过 GOAWAY 但还有请求在跑就收，等于把在途响应丢掉
+         * @return true 已发过排空通告且 hasOutstandingWork() 归零，承载层可以收掉这条连接
          */
         [[nodiscard]] bool isDrainedAndFinished() const noexcept;
 
@@ -251,6 +255,7 @@ namespace AsynGyanis::Net
         /**
          * @brief 这条连接上是否还有没做完的事（收集中的请求、待派发、流式正文、流式响应、隧道）
          * @details 收口时按它决定「这条连接可以关了吗」；一条都不剩才算空闲
+         * @return true 还有任意一类未完成的活；false 才是可以收连接的空闲态
          */
         [[nodiscard]] bool hasOutstandingWork() const noexcept;
 
@@ -424,7 +429,14 @@ namespace AsynGyanis::Net
             BudgetExceeded,     ///< 正文超出全局在途预算：此后 DATA 一律丢弃，回 503（额度随记录析构归还）
         };
 
-        /// 正在接收的一条请求
+        /**
+         * @brief 正在接收的一条请求
+         * @details 头部、正文与两把上限计数都攒在这里，等 END_STREAM 才整理成 ReadyRequest 排队派发；
+         *          流式正文路由会在头部收齐时就把记录搬去 StreamingRequest，因此本结构只覆盖「整份收齐
+         *          再派发」那条路。
+         * @note rejection 一旦置位就不再改写（先到的那条赢）：同一条流可能同时越过两把尺，而响应只能
+         *       有一个状态码，按先命中的规则回才可复现。
+         */
         struct IncomingRequest
         {
             HttpRequest request;   ///< 逐步填好的请求（头部在收头时写入）
@@ -498,6 +510,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 一条流式请求的本地状态：本流的正文来源、读取器，以及它自己的派发协程
+         * @details 以 unique_ptr 存进 m_streamingRequests 是为了地址稳定：记录里存着等待者的协程句柄，
+         *          而它会在头部收齐那一刻从 m_incomingRequests 搬过来——按值搬动会让那些句柄指向旧地址。
+         * @note 头部预算计数随记录一起搬：头段与尾段共用同一份账，尾段越限只 WARN 一次（对端可逐字段
+         *       发，别做日志放大面）。
          */
         struct StreamingRequest
         {
@@ -538,7 +554,10 @@ namespace AsynGyanis::Net
             {
             }
 
-            /// 已收尾或已断开时不必挂起：调用方回头就能得到结论
+            /**
+             * @brief 已收尾或已断开时不必挂起：调用方回头就能得到结论
+             * @return true 不挂起，调用方应立刻调用 await_resume() 并自行判断结论
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return m_streamingRequest == nullptr || m_streamingRequest->body.isComplete() || m_streamingRequest->body.isBroken();
@@ -550,6 +569,11 @@ namespace AsynGyanis::Net
                 m_streamingRequest->bodyWaiter = waiter;
             }
 
+            /**
+             * @brief 醒来后无事可做：正文状态由调用方醒来后自己从 body 上读
+             * @details 等待体只负责挂起、不搬运结果——把正文拷进等待体会多一次分配，而调用方本来就要
+             *          经过 HttpStreamBody 取数。
+             */
             static void await_resume() noexcept
             {
             }
@@ -618,6 +642,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 等流式响应的缓冲排空到上界以内
+         * @details 上界是「连接层里还没交给传输层的字节数」，而不是「对端已确认的字节数」：本端不等确认，
+         *          重传归传输层；成立的前提是传输层自己也对超界写入直接拒收，留下的那段仍在连接层计数内。
+         * @note 状态用 shared_ptr 共享：流被 dropRequest 摘掉之后，生产者手里那份仍然有效，醒来看到的是
+         *       isStreamClosed 而不是踩空。
          */
         class ResponseSpaceAwaiter
         {
@@ -634,7 +662,10 @@ namespace AsynGyanis::Net
             {
             }
 
-            /// 已经退到上界以内（或状态没了、流已关闭）就不必挂起
+            /**
+             * @brief 已经退到上界以内（或状态没了、流已关闭）就不必挂起
+             * @return true 不必挂起，生产者可以继续写下一段
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return m_streamingResponse == nullptr || m_streamingResponse->isStreamClosed ||
@@ -647,6 +678,9 @@ namespace AsynGyanis::Net
                 m_streamingResponse->spaceWaiter = waiter;
             }
 
+            /**
+             * @brief 醒来后无事可做：排空与否由调用方回头重新问一遍待发字节数
+             */
             static void await_resume() noexcept
             {
             }
@@ -957,8 +991,13 @@ namespace AsynGyanis::Net
 
         void markBroken(Http3ErrorCode errorCode, std::string_view reason);
 
-        /// 待服务的一条请求：收齐的请求本体 + 收的过程中记下的拒收结论。
-        /// 结论要跟着请求走到服务阶段，413 才发得出来（与 h2 的 PendingRequest::rejection 同形）
+        /**
+         * @brief 待服务的一条请求：收齐的请求本体 + 收的过程中记下的拒收结论
+         * @details 结论必须跟着请求走到服务阶段：收的时候只置位、不能当场回 413，因为响应要按请求在队列
+         *          里的顺序一条条出去（与 h2 的 PendingRequest::rejection 同形）。
+         * @note bodyBudget 活到这一条服务完才归还：排队期间就还掉会让「排队的正文」脱离全局预算，
+         *       多条流能把实际占用推过上限。
+         */
         struct ReadyRequest
         {
             std::int64_t streamId{0}; ///< 流号
@@ -993,8 +1032,11 @@ namespace AsynGyanis::Net
         Core::Cancelable m_shutdownCancelable{};
         /// 正在接收的请求：键是流号
         std::map<std::int64_t, IncomingRequest> m_incomingRequests;
-        /// 一条流上按段记的头段截止时刻：头段与尾段各一格。两段可以同时挂在 QPACK 解码器里，
-        /// 共用一格时后到的那段会覆盖先到的截止，先解完的一段又会把另一段的预算一起清掉
+        /**
+         * @brief 一条流上按段记的头段截止时刻：头段与尾段各一格
+         * @details 两段可以同时挂在 QPACK 解码器里，共用一格时后到的那段会覆盖先到的截止，先解完的一段
+         *          又会把另一段的预算一起清掉。QPACK 阻塞的流没有请求记录，只能落在这张表里。
+         */
         struct HeaderSectionDeadline
         {
             std::optional<Deadline> head{};     ///< 头段的截止时刻
@@ -1005,9 +1047,13 @@ namespace AsynGyanis::Net
         /// 里的读时限分开，前者管整段总预算，后者管相邻两段字节的间隔。QPACK 阻塞的流没有请求记录，
         /// 只能落在这张表里
         std::unordered_map<std::int64_t, HeaderSectionDeadline> m_headerSectionDeadlines;
-        /// 承载层报来的一次「对端打断」：流号、对端给的应用层错误码、以及是复位还是叫停。
-        /// 它们到的时候正在传输层的回调里，只能先记下来，等 pump() 这个安全点再统一回收
-        /// （见 cancelStreamByPeer / drainPeerCancelledStreams）
+        /**
+         * @brief 承载层报来的一次「对端打断」：流号、对端给的应用层错误码、以及是复位还是叫停
+         * @details 它们到达时正在传输层的回调里，而回调期间动连接层、唤醒业务协程都属重入，只能先记下来，
+         *          等 pump() 这个安全点再统一回收（见 cancelStreamByPeer / drainPeerCancelledStreams）。
+         * @note isResetByPeer 区分 RESET_STREAM（对端不再发）与 STOP_SENDING（对端不再收），两档的记账
+         *       口径不同，因此必须留到回收那一刻。
+         */
         struct PeerCancelledStream
         {
             std::int64_t  streamId{0};             ///< 被打断的流

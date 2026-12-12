@@ -86,6 +86,7 @@ namespace AsynGyanis::Net
          *
          * @param data   数据起始指针，调用方保证可读
          * @param length 数据长度，单位字节
+         * @return ParseStatus 本次调用的结论，三个取值见下；Done 之后再喂字节只会继续返回 Done
          * @retval ParseStatus::Done 一条完整报文收齐，request() 的全部内容此刻才可读
          * @retval ParseStatus::NeedMore 仍需更多数据；此时 request() 一定是空壳（尚未搬运）
          * @retval ParseStatus::Error 解析失败，request() 只能视为不可信并丢弃；

@@ -35,10 +35,18 @@ namespace AsynGyanis::Base
 #else
     /**
      * @brief 无 std::stacktrace 时的降级替身：永远为空栈
+     * @details 编译环境没有 <stacktrace> 时，捕获与格式化接口仍要能编译并链接，
+     *          于是用这个恒空的替身顶上：empty() 恒真、size() 恒为 0，格式化的降级
+     *          重载直接返回空串。代价是这类构建里诊断信息里不再有调用栈，收益是
+     *          调用方不必为平台差异写条件编译。
      */
     class ASYN_BASE_API CapturedStackTrace
     {
     public:
+        /**
+         * @brief 恒为空栈：编译环境没有 <stacktrace> 时恒真，调用方据此跳过格式化那一趟
+         * @return true 恒为真（替身没有任何帧）
+         */
         [[nodiscard]] bool empty() const noexcept
         {
             return true;

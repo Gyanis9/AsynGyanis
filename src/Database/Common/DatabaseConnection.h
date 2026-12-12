@@ -362,6 +362,10 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 一次没执行成功的命令：中文原因 + 与之配对的驱动原生码
+         * @details 两格成对存在：只看 message 分不出「死锁」与「唯一键冲突」——文本上都写着执行失败，
+         *          处置却相反（一个重试、一个报冲突），所以把原生码一起带出来。
+         * @note nativeCode 为 -1 表示这条原因没配到码（与 lastNativeErrorCode() 同一取值），
+         *       此时调用方不应再按码分支，只能按文本或直接失败处置。
          */
         struct ExecutionFailure
         {

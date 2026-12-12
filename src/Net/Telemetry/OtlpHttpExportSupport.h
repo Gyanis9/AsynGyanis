@@ -122,7 +122,13 @@ namespace AsynGyanis::Net::Telemetry
         }
     }
 
-    /// 一次导出投递的结果：失败原因非空即未送达；成功时 response 非空且状态码为 2xx
+    /**
+     * @brief 一次导出投递的结果：失败原因非空即未送达；成功时 response 非空且状态码为 2xx
+     * @details 两格互斥，且刻意用返回值而不是异常：导出跑在循环线程的协程里，异常会顺着 run()
+     *          打断整条线程。三类失败（抛异常、没拿到响应、非 2xx）在这里折成同一条原因文本，
+     *          各出口的程序计数与退避策略仍各留各的。
+     * @note response 用 unique_ptr 持有：HttpClientResponse 不可拷贝，而结果要按值从协程里交出来。
+     */
     struct OtlpHttpExportAttempt
     {
         std::unique_ptr<HttpClientResponse> response;

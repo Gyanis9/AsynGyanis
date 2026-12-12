@@ -22,6 +22,18 @@
 
 namespace AsynGyanis::Database
 {
+    namespace Detail
+    {
+        /**
+         * @brief 流式取数的构造标签
+         * @details 只用来让「跳过预扫描的那一份结果集」走一个语义明确的构造重载，而不是往既有构造后面
+         *          再挂默认参数——挂默认参数会让老调用点在改顺序时悄悄换掉含义（与 MySqlResult 同一手法）。
+         */
+        struct StreamingTag
+        {
+        };
+    } // namespace Detail
+
     /**
      * @brief SQLite 查询结果集
      *
@@ -34,18 +46,6 @@ namespace AsynGyanis::Database
      * @warning 本类持有 sqlite3_stmt 的所有权（析构 finalize），同时持有 sqlite3 的非拥有指针；
      *          连接对象必须比结果集活得更久。基类已删除拷贝与移动，这里不再放开。
      */
-    /**
-     * @brief 流式取数的构造标签
-     * @details 只用来让「跳过预扫描的那一份结果集」走一个语义明确的构造重载，而不是往既有构造后面
-     *          再挂默认参数——挂默认参数会让老调用点在改顺序时悄悄换掉含义（与 MySqlResult 同一手法）。
-     */
-    namespace Detail
-    {
-        struct StreamingTag
-        {
-        };
-    } // namespace Detail
-
     class ASYN_DATABASE_API SqliteResult : public DatabaseResult
     {
     public:

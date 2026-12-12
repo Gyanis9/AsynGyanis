@@ -427,7 +427,12 @@ namespace AsynGyanis::Net
          */
         bool initiateKeyUpdate(Timestamp now);
 
-        /// @return const QuicPacketKeys* 本端当前 1-RTT 写密钥，供用例与日志核对相位
+        /**
+         * @brief 本端当前 1-RTT 写密钥，供用例与日志核对相位
+         * @details 只读出口，不交出所有权也不续命：密钥属于连接，本对象析构后指针即失效。用例靠它分辨
+         *          「密钥更新真的换了写侧」与「只是回了同一个指针」。
+         * @return const QuicPacketKeys* 当前写密钥；1-RTT 密钥尚未装上时为空
+         */
         [[nodiscard]] const QuicPacketKeys *applicationWriteKeys() const noexcept;
 
         /**
@@ -529,7 +534,12 @@ namespace AsynGyanis::Net
             QuicReassemblyBuffer reassembly{}; ///< 入站：按覆盖区合并的 CRYPTO 分片，交付点就是已喂给 TLS 的字节数
         };
 
-        /// 本端签发的一条连接标识：序列号（§5.1.1）与随它一起发出去的无状态重置令牌（§10.3.2）
+        /**
+         * @brief 本端签发的一条连接标识：序列号（§5.1.1）与随它一起发出去的无状态重置令牌（§10.3.2）
+         * @details 三条格是「签出去」「被看到」「被撤回」三件事的记账基础：sequence 决定 NEW/RETIRE 的
+         *          先后，isAdvertised 让「签了但还没上线」与「已经通告过」区分开。
+         * @note 标识本体长度必须与握手那条一致：短头按定长切，换了长度对端就认不回来。
+         */
         struct IssuedConnectionId
         {
             std::vector<std::uint8_t>    id{};                  ///< 标识本体；长度恒与握手那条一致（短头按定长切，换了长度对端就认不回来）
@@ -538,7 +548,12 @@ namespace AsynGyanis::Net
             bool                         isAdvertised{false};   ///< 己方是否已把 NEW_CONNECTION_ID 发出去过（握手那条随长头隐含，恒真）
         };
 
-        /// 对端给过来的一条连接标识：本端持有，随时可以改用（换用的判据见 §9.5）
+        /**
+         * @brief 对端给过来的一条连接标识：本端持有，随时可以改用（换用的判据见 §9.5）
+         * @details 与 IssuedConnectionId 对称，但多一格 hasStatelessResetToken：对端可以只给标识不给令牌
+         *          （服务端参数的 0x02 那条路），而没给过的令牌绝不能拿全零去比对。
+         * @note 少了那个布尔，一条末尾 16 个零字节的报文就能被当成合法的无状态重置掐断连接（§10.3.1）。
+         */
         struct PeerConnectionId
         {
             std::vector<std::uint8_t>    id{};                  ///< 标识本体
@@ -564,7 +579,14 @@ namespace AsynGyanis::Net
             bool hasReceivedAuthenticatedPacket{false};
         };
 
-        /// 已发出、等着回应的 PATH_CHALLENGE（§8.2.1 的发起、§8.2.4 的计时、§13.3 的换数据重发）
+        /**
+         * @brief 已发出、等着回应的 PATH_CHALLENGE（§8.2.1 的发起、§8.2.4 的计时、§13.3 的换数据重发）
+         * @details 两条时限分开记：abandonDeadline 是「验证放弃」（3×max(当前 PTO, 按 kInitialRtt 的 PTO)），
+         *          retransmitDeadline 是「换一份新数据重发」；后者只对候选路线有效，旧路径复验与 MTU 复验
+         *          超时即止，不动连接。
+         * @note isCandidate 决定失败时的处置：候选路径验证失败要退回上一个已验证地址（§9.3.2），
+         *       非候选的那些成败都只影响自己。
+         */
         struct PendingPathChallenge
         {
             QuicPathKey                                                 key{};                ///< 挑战打在哪条路径上
@@ -577,7 +599,11 @@ namespace AsynGyanis::Net
             Timestamp                                                   retransmitDeadline{}; ///< 到期换一份新数据重发（§13.3/§9.4）；只对候选路线有效
         };
 
-        /// 欠着的一条 PATH_RESPONSE（§8.2.2：收到挑战就要原样回显，还必须打在同一条路径上）
+        /**
+         * @brief 欠着的一条 PATH_RESPONSE（§8.2.2：收到挑战就要原样回显，还必须打在同一条路径上）
+         * @details 只存路径键与 8 字节数据：回显必须逐字节相同且不能换路，因此这两格是全部所需，
+         *          多存一份本端时间也没有使用方。
+         */
         struct PendingPathResponse
         {
             QuicPathKey                                                 key{};  ///< 挑战来的那条路径
@@ -1031,8 +1057,11 @@ namespace AsynGyanis::Net
         std::uint64_t m_peerRetirePriorTo{0};
         /// 本端发出去的 RETIRE_CONNECTION_ID 里最大的序列号；对端撤回一个比这还大的号即越界（§19.16）
         std::uint64_t m_largestRetiredSequenceSent{0};
-        /// 一条还没销账的退休通报：§13.3 只认「判丢重发」，因此按条记在途——在途的不重复编进包，
-        /// 确认回来即整条销账，判丢则放回待发。永不销账的旧账会让每个后续包都重带全部历史通报
+        /**
+         * @brief 一条还没销账的退休通报：§13.3 只认「判丢重发」，因此按条记在途
+         * @details 在途的不重复编进包，确认回来即整条销账，判丢则放回待发。永不销账的旧账会让每个后续包
+         *          都重带全部历史通报，报文因此越滚越大。
+         */
         struct PendingRetirementNotice
         {
             std::uint64_t sequence{0};       ///< 退休的序列号

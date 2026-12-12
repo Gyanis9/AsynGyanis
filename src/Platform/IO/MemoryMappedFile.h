@@ -59,6 +59,14 @@ namespace AsynGyanis::Platform
          */
         ~MemoryMappedFile();
 
+        /**
+         * @brief 移动构造：接管 other 的映射与句柄，other 随即成为无效对象
+         * @details 只搬走已经建好的映射与句柄，不重新映射——建映射是系统调用，一次指针搬家再走一遍
+         *          既慢又多一个失败点。因此 bytes() 交出的视图不会跟着旧对象续命：旧对象此后按无效
+         *          处理（isValid() 为 false、视图为空），读取必须走新对象。
+         * @param other 被搬空的来源对象
+         * @note 声明为 noexcept：只有指针与句柄的赋值，没有可失败的动作。
+         */
         MemoryMappedFile(MemoryMappedFile &&other) noexcept;
 
         MemoryMappedFile &operator=(MemoryMappedFile &&other) noexcept;
