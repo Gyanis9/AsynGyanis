@@ -48,6 +48,10 @@ namespace AsynGyanis::Database
 
         /**
          * @brief std::vector<std::uint8_t> 的特化
+         * @details 这是规范类型本身，也是最省的路径：它是 DatabaseValue / ParameterValue 里的二进制备选，
+         *          映射时无需任何转换，toBinaryBytes/fromBinaryBytes 在 if constexpr 里走拷贝或 move。
+         *          主模板默认 std::false_type，所以「是不是二进制」完全由显式特化决定——不靠特征探测去
+         *          猜元素类型，将来要支持第三种拼法就在这里加一条。
          */
         template<>
         struct IsBinaryBytes<BinaryBytes> : std::true_type
@@ -56,6 +60,10 @@ namespace AsynGyanis::Database
 
         /**
          * @brief std::vector<std::byte> 的特化
+         * @details 与上一份特化同等地位，只是元素类型不是规范类型：转换必须逐元素 static_cast。
+         *          之所以仍然认它，是因为 std::byte 是表示原始内存的惯用类型，成员写成它的人不该被迫
+         *          改成 uint8_t——认了它，代价就只剩映射处那一次逐字节转换（顺序与内容都不变，
+         *          不重新解释内存、也不改变字节序）。
          */
         template<>
         struct IsBinaryBytes<std::vector<std::byte>> : std::true_type

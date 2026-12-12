@@ -456,7 +456,14 @@ namespace AsynGyanis::Database
         /// 清空语句缓存（DISCARD ALL / 断链后服务端语句已不存在，必须与之一同失效）
         void clearStatementCache() noexcept;
 
-        /// 缓存里的一条语句连同使用记号
+        /**
+         * @brief 缓存里的一条语句连同使用记号
+         * @details 名字是服务端给的会话级名字（PQprepare 的产物），本连接独占，断链或 DISCARD ALL
+         *          之后一并失去意义，因此 clearStatementCache() 必须与那两件事同步发生。
+         *          lastUseStamp 不存时间戳而存一个自增序号：逐出要的是先后而不是间隔，序号比较
+         *          比 steady_clock 取值更省，也不受时钟回拨影响（见 evictLeastRecentlyUsedStatement()，
+         *          表满时线性扫一遍挑最小序号）。
+         */
         struct CachedStatement
         {
             std::string   name;            ///< 服务端会话级语句名

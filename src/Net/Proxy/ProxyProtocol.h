@@ -53,6 +53,8 @@ namespace AsynGyanis::Net
     /**
      * @brief v2 头里的一条 TLV：类型 + 值
      *
+     * @details 类型号原样交出：已知的那几个见 ProxyTlvType，私有号段与未定义类型也照收——解析层不
+     *          替消费方筛选，否则消费方自己扩展的 TLV 就得先改这里。值按字节原样，二进制安全。
      * @note `value` 是视图，指进 `parseProxyHeader()` 收到的那个缓冲：解析结果不得活得比它长。
      *       这样定形是为了让解析入口保持不分配（它是 `noexcept` 的读侧热路径，每条连接都要走一次），
      *       调用方真要长期持有某条值，自己拷一份（单条值的上限就是整条头的
@@ -67,6 +69,9 @@ namespace AsynGyanis::Net
     /**
      * @brief 一条 PROXY 头交出的四层身份
      *
+     * @details 三个字段各自回答一件事：地址对是「谁连来的、连到哪」，tlvs 是「代理还顺带说了什么」，
+     *          而 hasAddresses 把「有代理」与「有地址」分开——两者可以同时成立，也可以只成立前者。
+     *          tlvs 按出现顺序保留（含填充与未定义类型），消费方按类型号自取所需。
      * @note TOA 不做（这是决定，不是待办）：TOA（TCP Option Address）是 Linux 专有的方案，要内核
      *       打补丁、在 TCP 选项里塞入真实来源，而且只有特定 LVS 形态会配它。「拿到真实来源」这一需求
      *       已由 PROXY 协议覆盖（本文件就是它的读侧），而 TOA 还要在本层之外额外接一条 `getsockopt`
@@ -87,6 +92,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 已读到的前缀能给读侧的答复：还需不需要继续读、这条连接是不是已经判死
+     * @details 两个字段是新旧信息的组合而不是三个阶段：totalLength 一旦定出就再也不变（长度字段
+     *          读到了），isStillPlausible 则可能前一字节还为真、下一字节就翻假（收到一个不属于签名
+     *          或 CRLF 的字节）。读侧据此只需两件事——长度还没定出就继续读，判死就立刻关连接，
+     *          不必自己再解析前缀。
      */
     struct ASYN_NET_API ProxyHeaderFraming
     {

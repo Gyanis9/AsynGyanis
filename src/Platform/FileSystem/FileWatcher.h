@@ -180,7 +180,14 @@ namespace AsynGyanis::Platform
         /// 而读它的监听线程与写它的调用线程之间没有任何锁（防抖表本身只归监听线程）
         std::atomic<std::int64_t> m_debounceIntervalMilliseconds{100};
 
-        /// 一条路径的上次触发时间；同时挂在防抖序表里，淘汰时按「最近触发」定序
+        /**
+         * @brief 一条路径的上次触发时间；同时挂在防抖序表里，淘汰时按「最近触发」定序
+         * @details 序表与索引表是一对：序表（m_recentDebouncedPaths）表头最新，用来 O(1) 找到
+         *          「最久没触发的」那条来挤掉；索引表（m_lastEventTime）负责 O(1) 判断某路径还在
+         *          不在窗口内。两表必须同增同删，否则淘汰会删掉索引里不存在的键、或留下指向已摘
+         *          节点的迭代器——这正是表满时先 splice 到表头再插入的原因（见 shouldDispatchChange()）。
+         * @note 只在监听线程上访问：两张表都没有锁，跨线程读写会读到搬移中的迭代器
+         */
         struct DebounceRecord
         {
             std::string                           path;       ///< 触发过事件的路径

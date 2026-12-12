@@ -49,7 +49,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 正文是否已收齐
-         * @note 收齐之后可能仍有未交付的残余，由 completedBody() 交出
+         * @return bool 承载上的收尾信号已到（h1 的定界符/关闭、h2 的 END_STREAM）时为 true；
+         *         此时可能仍有未交付的残余，由 completedBody() 交出
+         * @note 收齐不等于「字节与声明相符」：不足额的收尾要看 isTruncated()
          */
         [[nodiscard]] virtual bool isComplete() const noexcept = 0;
 

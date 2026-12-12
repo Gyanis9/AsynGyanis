@@ -32,6 +32,11 @@ namespace AsynGyanis::Net
 {
     /**
      * @brief 一段 ACME 应答：正文原文加上本通路还要读的响应头
+     * @details 正文不在这里解析：证书那一步（fetchCertificate）交回的是 PEM 而不是 JSON，解析器
+     *          由调用点按 URL 决定（见 AcmeClient.cpp 里各处 Base::parseConfigValue）。状态码与三个头
+     *          都是原样抄下来的——重试判定、账户 URL 记账、nonce 续用各读各的字段。
+     *          retryAfter 是唯一做过解释的一格：机构被限流时会带它，解析成秒数后随
+     *          AcmeErrorKind::RateLimited 一起交给上层去安排下一次尝试。
      */
     struct ASYN_NET_API AcmeReply
     {
@@ -46,6 +51,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一份 ACME 订单（RFC 8555 §7.4）
+     * @details orderUrl 取自应答的 Location 头而不是正文（正文里没有自己的 URL），轮询与定稿都
+     *          拿它当入口；其余字段按正文里的 JSON 填。status 保留机构给的原文而不转枚举：状态
+     *          取值随 RFC 扩充，转成枚举等于把「机构给了一个本版本不认识的词」变成解析失败，而
+     *          调用方需要的只是「到终局了没有、是不是 valid」。
      */
     struct ASYN_NET_API AcmeOrder
     {
@@ -67,6 +76,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一条自证挑战（HTTP-01 与 DNS-01 共用同一对字段）
+     * @details 两种挑战在协议上的形状一样，差别全在「token 拿去算什么、发到哪里」：HTTP-01 直接
+     *          发布 keyAuthorization 原文，DNS-01 发布它的 SHA-256 摘要（见 dns01ValidationText()
+     *          与 dns01RecordName()）。因此这里不分成两个类型——分成两个只会让挑选挑战与轮询
+     *          这两段各写一遍。挑战里不保存所属域名：调用方本身就拿着授权记录，由它配对。
      */
     struct ASYN_NET_API AcmeChallenge
     {
@@ -137,6 +150,11 @@ namespace AsynGyanis::Net
     public:
         /**
          * @brief 客户端的配置
+         * @details 全部字段都是取值，不含策略：本类只按这里的值行事，校验排在 prepareAccount() 里
+         *          （构造时不校验，是为了让「配置不合法」与「网络失败」都从 expected 通道交回）。
+         *          isTermsOfServiceAccepted 刻意不给默认接受——接受服务条款是有法律含义的动作，
+         *          库不能替调用方点头；不为 true 时连账户都不建。两个请求时限字段的关系见
+         *          boundedRequestTimeout()：总时限只用来往下钳单次时限，不会反过来放宽。
          */
         struct Configuration
         {

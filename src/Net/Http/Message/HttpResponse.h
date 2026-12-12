@@ -243,7 +243,13 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] std::optional<std::string> getTrailerField(std::string_view name) const;
 
-        /// 本条响应是否登记了可交付的尾部字段（决定 `Trailer:` 声明与终止块的形状，见 addTrailerField）
+        /**
+         * @brief 本条响应是否登记了可交付的尾部字段
+         * @details 判的是「那一份存储在不在」而不是「里面有几条」：存储只为 addTrailerField 建一次，
+         *          reset() 时整份解除。序列化层据它决定是否输出 `Trailer:` 声明、是否发 h1 的终止块
+         *          （见 addTrailerField 与 chunkedTerminatorText()）。
+         * @return true 至少登记过一条尾部字段（是否真的上线还取决于报文是不是分块，见 addTrailerField 的说明）
+         */
         [[nodiscard]] bool hasTrailerFields() const noexcept
         {
             return m_trailerStore.has_value();
@@ -382,6 +388,12 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 映射正文的零拷贝发送描述：文件描述符 + 文件内区间
+         * @details 描述只覆盖映射正文这一种承载：堆正文（setBody/setOwnedBody/prepareBodyBuffer）与流式正文
+         *          都不在这里——前者发送时本来就要把字节交给内核，后者由回调逐段送出，两者都谈不上
+         *          「内核直接从文件页读」。206 区间响应正是靠这一份描述，把切片做成 fileDescriptor+offset
+         *          而不必为它另拷一份堆内存。
+         * @note 三个字段都是快照：fileDescriptor 归本响应所有，区间不会随发送进度改变，调用方据它
+         *       组装一次 sendfile 即可，不必自己记「已经发了多少」
          */
         struct ZeroCopyBody
         {

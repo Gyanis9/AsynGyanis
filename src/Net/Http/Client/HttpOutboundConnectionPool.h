@@ -113,15 +113,31 @@ namespace AsynGyanis::Net
         HttpOutboundConnection &operator=(const HttpOutboundConnection &) = delete;
         HttpOutboundConnection(HttpOutboundConnection &&)                 = delete;
         HttpOutboundConnection &operator=(HttpOutboundConnection &&)      = delete;
+        /**
+         * @brief 收口持有中的那条通路
+         * @details 定义在 .cpp 里而不是就地 = default：三条通路的 unique_ptr 都要看到完整类型才能生成
+         *          销毁代码，而其中 TlsSocket 与 HttpProxyPumpedTls 在本头只有前置声明。
+         * @note 对象被销毁即视为这条连接作废，池不会再把它租出去；要让对端知道本端不再复用，
+         *       先调 close() 再归还
+         */
         ~HttpOutboundConnection();
 
-        /// 本连接的可复用身份
+        /**
+         * @brief 本连接的可复用身份
+         * @return const HttpOutboundEndpointKey & 建连时钉下的主机、端口与 TLS 位，指向本对象内部，
+         *         生存期与本对象一致
+         */
         [[nodiscard]] const HttpOutboundEndpointKey &endpointKey() const noexcept
         {
             return m_endpointKey;
         }
 
-        /// 本连接用的解析器：调用方在喂字节之前标记 HEAD 应答，收完一条后不必复位（reset 由本类做）
+        /**
+         * @brief 本连接用的解析器
+         * @details 调用方在喂字节之前用它标记 HEAD 应答等一次性决定；一条响应收齐后不必自己复位，
+         *          reset 由 prepareForNextRequest() 统一做——两边都复位会让复用中的状态互相踩。
+         * @return HttpResponseParser & 与本连接同生共死的解析器，指向本对象内部
+         */
         [[nodiscard]] HttpResponseParser &parser() noexcept
         {
             return m_parser;
@@ -219,12 +235,6 @@ namespace AsynGyanis::Net
     };
 
     /**
-     * @brief 出站 keep-alive 连接池：按主机+端口+TLS 归组，只存空闲连接
-     * @details 只存空闲的这一半是有意的：在途连接由请求自己持有，池不知道它的字节走到哪了；让池同时
-     *          管两种状态等于把「一条连接同时被两个请求写」的窗口开回来（HTTP/1.1 没有流的概念，响应
-     *          严格按请求顺序回来，混写会让两条响应串到彼此身上）。
-     */
-    /**
      * @brief 每端点在途请求超过上限时的处置
      */
     enum class InFlightOverflowPolicy
@@ -233,6 +243,16 @@ namespace AsynGyanis::Net
         Wait  ///< 在时限预算内等一个名额，等不到再失败
     };
 
+    /**
+     * @brief 出站 keep-alive 连接池：按主机+端口+TLS 归组，只存空闲连接
+     * @details 只存空闲的这一半是有意的：在途连接由请求自己持有，池不知道它的字节走到哪了；让池同时
+     *          管两种状态等于把「一条连接同时被两个请求写」的窗口开回来（HTTP/1.1 没有流的概念，响应
+     *          严格按请求顺序回来，混写会让两条响应串到彼此身上）。
+     *          代价是不归池管的那一部分无处可观测：在途请求卡住时池里看不到它，只能靠调用方的时限兜底；
+     *          收益是「租出」与「归还」两个动作就是全部状态机，没有第三种状态可错。
+     *          h2/h3 两格是例外，它们按端点只留一条、与调用方共同持有（复用发生在流上，不发生在连接上）。
+     * @note 与 h1 那半不同，h2/h3 两格不按 idleTimeout 收：对端还认就一直用，只在取用时判健康。
+     */
     class ASYN_NET_API HttpOutboundConnectionPool
     {
     public:
@@ -261,6 +281,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 池的规模参数
+         * @details 四个字段各有独立的 0 语义，不是「都填 0 等于关掉池化」：两个上限填 0 是明确的关闭开关
+         *          （不限），而 idleTimeout 填 0 只会让连接一归还就过期。默认值取 30 秒 / 4 条 / 8 MiB /
+         *          64 条：分别贴着对端收闲置连接的常见区间、突发宽度与解析器的同档上限。
          * @param idleTimeout 空闲多久就收口
          * @param maximumIdlePerEndpoint 每个键最多留几条
          * @param maximumResponseBodyBytes 一条响应正文的字节上限，0 表示不限
@@ -302,8 +325,9 @@ namespace AsynGyanis::Net
          * @brief 尝试占一个该端点的在途名额
          * @param key 端点键（主机 + 端口 + 是否 TLS）
          * @return true 已占到一个名额（调用方用完后必须 releaseInFlight）；false 已达上限
-         * @note 上限为 0 时恒成功；`recordRejection` 为真时 false 分支累加溢出计数
-         *       （轮询等待的中间失败传 false，只在最终判失败时记一次）
+         * @param recordRejection 这次失败是否计入 gateRejectionCount：轮询等待的中间失败传 false，
+         *        只在最终判失败时记一次，否则一次超时会被记成几十次
+         * @note 上限为 0 时恒成功，且不记账
          */
         [[nodiscard]] bool tryAcquireInFlight(const HttpOutboundEndpointKey &key, bool recordRejection = true);
 
@@ -457,7 +481,12 @@ namespace AsynGyanis::Net
 
         using Clock = std::chrono::steady_clock;
 
-        /// 一条空闲连接连同它最后一次被使用的时间
+        /**
+         * @brief 一条空闲连接连同它最后一次被使用的时间
+         * @details 时间戳与连接放在同一格是有意的：过期判定必须在取用的同一处完成，拆成两张表就会
+         *          出现「连接已收口而时间戳还在」的中间态。idleSince 只在归还时写一次，
+         *          取用路径只读它，故不需要额外同步（本池不跨线程共享）。
+         */
         struct IdleEntry
         {
             std::unique_ptr<HttpOutboundConnection> connection;

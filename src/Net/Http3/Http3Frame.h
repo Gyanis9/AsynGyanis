@@ -127,6 +127,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次帧编解码失败的完整说明
+     * @details 类别与文案分开是有意的：上层按 kind 选上线错误码（§8.1），文案只给运维看。把判定压在
+     *          文案上会在改一句描述时悄悄改掉协议行为。message 里带帧类型、声明长度与实收字节数，
+     *          是因为这三项直接决定对端会审哪一段字节，缺一项就得让运维去翻抓包。
+     * @note 本结构只描述「本层解不动」这件事，不表示对端违规：LimitExceeded 是本端资源策略。
      */
     struct ASYN_NET_API Http3FrameError
     {
@@ -159,7 +163,13 @@ namespace AsynGyanis::Net
         return left.size() == right.size() && std::equal(left.begin(), left.end(), right.begin());
     }
 
-    /// DATA 帧（§7.2.1 图 4）：Type + Length + Data
+    /**
+     * @brief DATA 帧（§7.2.1 图 4）：Type + Length + Data
+     * @details 载荷是指向入参缓冲的视图而非拷贝：DATA 帧可以很长，逐帧复制一份会把解码路径的内存
+     *          开销做成「连接数 × 帧长」。代价是视图的生存期绑在调用方的接收缓冲上——把帧对象存过
+     *          下次读入就悬垂；需要留存时由调用方自己拷。
+     * @note 零长度载荷合法，也与「没有 DATA 帧」不是一回事：后者只在终结段里体现。
+     */
     struct ASYN_NET_API Http3DataFrame
     {
         std::span<const std::uint8_t> payload{}; ///< Data 字段，长度任意（含 0 长度）；不做内容解释
@@ -170,7 +180,13 @@ namespace AsynGyanis::Net
         }
     };
 
-    /// HEADERS 帧（§7.2.2 图 5）：Type + Length + Encoded Field Section
+    /**
+     * @brief HEADERS 帧（§7.2.2 图 5）：Type + Length + Encoded Field Section
+     * @details 本层不碰 QPACK：编码后的段原样交出，因为解码要按流的到达顺序维护动态表，那是连接层
+     *          （按流分开的 QPACK 状态）才能做的事。载荷同样是指向入参缓冲的视图，生存期约束同
+     *          Http3DataFrame。
+     * @note 首字段段与 trailer 段线上都是 HEADERS，区别只在流上的位置，本结构不区分。
+     */
     struct ASYN_NET_API Http3HeadersFrame
     {
         std::span<const std::uint8_t> encodedFieldSection{}; ///< QPACK 编码后的头字段段，本层不解释语义
@@ -181,7 +197,13 @@ namespace AsynGyanis::Net
         }
     };
 
-    /// 一条本层不认识的设置项（§7.2.4「必须忽略不认识的参数」），原样留着以便再编出去
+    /**
+     * @brief 一条本层不认识的设置项（§7.2.4「必须忽略不认识的参数」），原样留着以便再编出去
+     * @details 标识与值分开存原值而不折算成有名字段，是因为未知项的取值范围没有上界：扩展可以随时定义
+     *          新标识，预留一个枚举就得跟着改。留着原值还有一个用处——转发或重编时能把对端的设置
+     *          逐字节还回去，不必替对端解释它的含义。
+     * @note 本层不判重复标识：§7.2.4.1 的 H3_SETTINGS_ERROR 由连接层决定。
+     */
     struct ASYN_NET_API Http3UnknownSetting
     {
         std::uint64_t identifier{}; ///< 线上标识取值，可能是扩展定义的，也可能是 §7.2.4.1 的保留标识
@@ -206,7 +228,12 @@ namespace AsynGyanis::Net
         [[nodiscard]] bool operator==(const Http3SettingsFrame &) const = default;
     };
 
-    /// CANCEL_PUSH 帧（§7.2.3 图 6）：载荷恰好一个 Push ID 变长整数
+    /**
+     * @brief CANCEL_PUSH 帧（§7.2.3 图 6）：载荷恰好一个 Push ID 变长整数
+     * @details 只带标识不带原因：撤销是单向的、不可撤销的动作，对端要么还没发这条推送，要么发了就作废，
+     *          中间没有可协商的状态，所以载荷里没有别的字段可放。
+     * @note 「超出当前允许范围」不在本层判：那要看到已收到的 MAX_PUSH_ID，只有连接层有那份上下文。
+     */
     struct ASYN_NET_API Http3CancelPushFrame
     {
         std::uint64_t pushId{}; ///< 被撤销的推送标识；是否「超出当前允许范围」由连接层判（§7.2.3 的 H3_ID_ERROR）
@@ -214,7 +241,12 @@ namespace AsynGyanis::Net
         [[nodiscard]] bool operator==(const Http3CancelPushFrame &) const = default;
     };
 
-    /// PUSH_PROMISE 帧（§7.2.5 图 8）：Type + Length + Push ID + Encoded Field Section
+    /**
+     * @brief PUSH_PROMISE 帧（§7.2.5 图 8）：Type + Length + Push ID + Encoded Field Section
+     * @details 两个字段必须一起交出：标识与它承诺的那段头字段段是一件事，拆开保存就会出现「有 ID 没
+     *          承诺内容」的中间态。头字段段同样是视图，不是 QPACK 解码结果。
+     * @note 推送 ID 的合法区间、同一条流上重复承诺是否算违规，都归连接层按 §7.2.5 判。
+     */
     struct ASYN_NET_API Http3PushPromiseFrame
     {
         std::uint64_t                 pushId{};              ///< 承诺的推送标识
@@ -242,7 +274,12 @@ namespace AsynGyanis::Net
         [[nodiscard]] bool operator==(const Http3GoAwayFrame &) const = default;
     };
 
-    /// MAX_PUSH_ID 帧（§7.2.7 图 10）：载荷恰好一个 Push ID 变长整数
+    /**
+     * @brief MAX_PUSH_ID 帧（§7.2.7 图 10）：载荷恰好一个 Push ID 变长整数
+     * @details 客户端用它给服务端划推送额度的上界。只升不降（§7.2.7）意味着它是一条单调水位线，
+     *          因此本层只交原值、不做任何归一：比较与「是否回退」的判定留在连接层，那里知道上一值。
+     * @note 只能由客户端发送；服务端收到即违规，这条判定不在本层。
+     */
     struct ASYN_NET_API Http3MaxPushIdFrame
     {
         std::uint64_t pushId{}; ///< 服务端可用推送标识的上界；只能升不能降（§7.2.7）

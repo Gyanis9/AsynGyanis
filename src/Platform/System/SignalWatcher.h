@@ -38,6 +38,11 @@ namespace AsynGyanis::Platform
 
     /**
      * @brief 一组进程信号；Windows 上没有 POSIX 信号，用「是否接管控制台停机事件」表达
+     * @details 两个平台各用一半字段：POSIX 侧是 sigset_t（add/contains/isEmpty/block/unblock 都直接
+     *          转到 sigaddset/sigismember/sigprocmask 那一族），Windows 侧只剩一个「是否接管控制台
+     *          停机事件」的布尔——那边没有信号号可用，停机语义由它表达。同一次编译只会出现其中一半，
+     *          因此 add() 与 contains() 在 Windows 上恒返回 false，isEmpty() 恒为 true。
+     *          集合按值构造、按值传给 SignalWatcher：屏蔽/还原各要一份快照，共享一份就得考虑谁改谁。
      */
     class ASYN_PLATFORM_API SignalSet
     {
@@ -47,11 +52,15 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 停机信号集：POSIX 是 SIGINT/SIGTERM；Windows 标记为接管控制台停机事件
+         * @return SignalSet 装好停机信号（或置上控制台接管标志）的集合；add 的失败被忽略——这几个
+         *         信号号在任何 POSIX 实现上都合法，失败只可能来自损坏的 sigset_t
          */
         [[nodiscard]] static SignalSet forShutdown() noexcept;
 
         /**
          * @brief 重载信号集：POSIX 是 SIGHUP；Windows 为空（没有重载类控制台事件）
+         * @return SignalSet Windows 上返回的集合 isEmpty() 为真、也不接管控制台事件，
+         *         SignalWatcher 据此判成「本平台没有这条路径」并把 isInstalled() 置 false
          */
         [[nodiscard]] static SignalSet forReload() noexcept;
 
@@ -71,6 +80,7 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 集合是否为空（Windows 上恒为 true，停机语义由 capturesConsoleShutdown 表达）
+         * @return bool POSIX 上没有装任何信号时为 true；Windows 上恒为 true
          */
         [[nodiscard]] bool isEmpty() const noexcept;
 

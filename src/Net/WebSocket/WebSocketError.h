@@ -46,6 +46,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次升级没谈成：类别供分支，文案供人看
+     * @details 两个字段的分工固定：kind 是给代码看的，取值稳定、进日志与指标，分支只能拿它比；
+     *          message 是给人看的，含实际取值、条款号与目标地址，措辞可以随时改善而不会影响分支。
+     *          刻意不带 HTTP 状态码或原始应答头：需要那些细节的场景由调用方自己在握手入口处记，
+     *          塞进这个结构只会让它变成一份半截的报文快照。
      */
     struct ASYN_NET_API WebSocketUpgradeError
     {
@@ -73,6 +77,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次会话期收发失败：类别供分支，文案供人看
+     * @details 与升级段同一套分工：kind 稳定可分支，message 只供人读。这一段的 kind 还要回答
+     *          「连接还在不在」——SessionClosed、ProtocolFramingRejected、MessageLimitExceeded 这些
+     *          意味着会话已经收口，而 ReceiveTimedOut 与 ReceiveInterruptedByLocalClose 之后仍可继续
+     *          receive()。收口用的关闭码写在 message 里而不是单独一格：调用方本来也不能自选它。
      */
     struct ASYN_NET_API WebSocketSessionError
     {

@@ -24,6 +24,12 @@ namespace AsynGyanis::Core
 
     /**
      * @brief 管理所有活跃的连接对象，提供添加/删除与优雅关闭功能
+     * @details 本表只记强引用（shared_ptr），因此「还在表里」与「连接还活着」是同一件事：连接
+     *          收尾时由它自己调用 remove()，本类不靠定期扫表清理。表本身由 shared_mutex 保护，
+     *          增删走独占锁、计数与快照走共享锁，读多写少时才不会把收发线程排在锁上。
+     *          shutdown() 的遍历语义是「调用那一刻的快照 + 锁外逐条收尾」：不在锁内调 close()，
+     *          否则一条慢连接的收尾会把整张表锁住；代价是快照之后才挂上来的连接得自己去收尾
+     *          （add 里据此检查 m_isShuttingDown），这条正是 add() 那条 @note 的来由。
      * @warning 集合本身由 shared_mutex 保护（增删与遍历可跨线程并发），但这不等于「关闭连接
      *          线程安全」：shutdown() 在调用者线程上逐个执行 connection->close()，而该连接的
      *          读写线程可能正在同一个底层套接字上收发数据（AsyncSocket 的文件描述符是普通 int，

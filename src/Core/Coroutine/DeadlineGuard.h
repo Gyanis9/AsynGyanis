@@ -71,6 +71,13 @@ namespace AsynGyanis::Core
             m_watchdog->handle().resume(); // 惰性协程：手动启动
         }
 
+        /**
+         * @brief 停掉看门狗并按需撤销协程帧
+         * @details 置上 m_isCancelled 只是让「已经醒来、正在等调度」的看门狗什么都不做；紧接着
+         *          reset() 才是真正撤销。两道一起做是因为两者都在超时之后才成立的竞态里：先置标志
+         *          再撤销，任何时刻醒来都不会去关一个正在销毁的对象。
+         * @note 不抛（析构即撤销，协程帧与其中等待中的定时器随帧析构一起注销）
+         */
         ~DeadlineGuard()
         {
             m_isCancelled = true;

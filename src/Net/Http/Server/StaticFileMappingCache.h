@@ -81,7 +81,14 @@ namespace AsynGyanis::Net
         [[nodiscard]] std::size_t maximumEntryCount() const noexcept;
 
     private:
-        /// 一条缓存项：映射本体 + 建立它时所见的元数据，元数据用于判定下次请求是否仍命中
+        /**
+         * @brief 一条缓存项：映射本体 + 建立它时所见的元数据，元数据用于判定下次请求是否仍命中
+         * @details 键在索引表里已经有一份，这里再冗余存一个 filePath：淘汰时是从 m_entries 表尾
+         *          往回挤的，那时手上只有节点、没有索引表里的键，不存这一份就得反过来遍历索引。
+         *          元数据的三格各有判据——大小取映射自身长度（文件在映射后被追加/截断由此暴露）、
+         *          修改秒与身份标记取建立时的查询；三者任一不符即视为未命中，旧映射不会被拿来
+         *          当新内容发出去。条目里不持锁：所有改动都在 m_mutex 内完成，持锁期间不做系统调用。
+         */
         struct Entry
         {
             std::filesystem::path                             filePath;        ///< 键，冗余存一份供淘汰时反查哈希表

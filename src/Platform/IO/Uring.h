@@ -59,6 +59,12 @@ namespace AsynGyanis::Platform
          */
         ~Uring();
 
+        /**
+         * @brief 移动构造：接管 other 的环形映射与 ring 描述符
+         * @param other 源对象，交出全部映射与描述符后不再持有任何资源
+         * @note 直接复用移动赋值（先 destroy() 再逐成员 exchange），源对象随后处于「未初始化」
+         *       状态，析构时 destroy() 面对全空成员是无操作，不会重复释放
+         */
         Uring(Uring &&other) noexcept;
 
         Uring &operator=(Uring &&other) noexcept;
@@ -144,6 +150,7 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 完成式连接（io_uring 不支持）
+         * @param sockaddr 对端地址（本后端无 ConnectEx 之类能力，该参数不被读取）
          * @return false
          */
         bool beginConnect(int, const sockaddr *, int, int *) noexcept
@@ -186,6 +193,11 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 单个描述符的注册记录
+         * @details 一个描述符一条，记两样东西：上层要的关注掩码（events），以及当前武装在
+         *          内核里的那次轮询（inFlightTicket 与 inFlightEvents）。三个 pending 标志
+         *          描述的是「取消请求已提交、完成通知还没回来」这段中间态：删除与按新掩码重投
+         *          都要等那条完成通知到齐，因为内核此刻还持有本记录的地址（见 zombifyRegistration()）。
+         *          记录本体从不搬移（存在 unique_ptr 里），票据里的地址才能一直有效。
          */
         struct Registration
         {
@@ -332,7 +344,14 @@ namespace AsynGyanis::Platform
         /// 僵尸登记项（键是在途票据）：描述符键已释放、但内核还持有记录地址的那些。取消完成通知
         /// 到达时在这里释放；在那之前同一个 fd 号必须能被新连接重新注册
         std::map<std::uint64_t, std::unique_ptr<Registration>> m_zombiePolls;
-        /// 一条在途轮询的槽位：票据 =（（槽位下标 + 1）<< 32）| 代数，完成通知据此直接定位，不查表
+        /**
+         * @brief 一条在途轮询的槽位
+         * @details 票据编码成（（槽位下标 + 1）<< 32）| 代数，完成通知拆开就能直接算出本格，
+         *          不必为「哪张票属于哪条记录」另建查找表。代数每次复用加一：槽位还给空闲栈
+         *          之后，迟到的陈旧票据代数对不上，takeInFlightPoll() 因此可以安全地把它判成
+         *          「不认识这张票」而不是错摘别人的轮询。水平触发下每轮都要摘一条、登记一条，
+         *          容量长到同时在途的条数之后就不再分配（见 reserveInFlightPoll()）。
+         */
         struct InFlightSlot
         {
             std::uint32_t generation{0};   ///< 每次复用加一；0 表示这格从没用过
