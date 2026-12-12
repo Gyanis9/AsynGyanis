@@ -54,6 +54,11 @@ namespace AsynGyanis::Net
                 m_watchdog->handle().resume();
             }
 
+            /**
+             * @brief 撤掉看门狗协程，不再观察发送时限
+             * @details 计时协程持有的是本对象的引用，对象先走一步就成了悬空引用；所以退出作用域时必须
+             *          在析构里把它停掉，而不是等事件循环稍后跑到它。
+             */
             ~SendDeadline()
             {
                 m_watchdog.reset();
@@ -148,7 +153,12 @@ namespace AsynGyanis::Net
             const std::vector<std::uint8_t> bytes = Core::Random::bytes(length);
             return std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size());
         }
-        /// 本帧的掩码键：逐帧新取，绝不复用（§5.3 的抗重放全靠这一条）
+        /**
+         * @brief 取本帧用的掩码键
+         * @details 逐帧新取、绝不复用：§5.3 要求的抗重放全靠这一条，复用一次掩码就等于把两帧的
+         *          载荷暴露成同一个异或流。
+         * @return WebSocketMaskKey 四个随机字节，全零也合法（RFC 6455 不排除）
+         */
         [[nodiscard]] WebSocketMaskKey nextMaskKey()
         {
             const std::string rawBytes = cryptographicRandomBytes(kMaskKeyByteLength);
