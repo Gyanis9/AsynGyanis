@@ -357,12 +357,14 @@ namespace AsynGyanis::Net
                 co_return std::nullopt;
             }
 
-            auto [disposition, message] = co_await consumeFrame(std::move(*frame));
-            if (disposition == FrameDisposition::Continue)
+            // GCC 15 在 -O3 下读不出结构化绑定那个匿名对象的初始值，报 -Wmaybe-uninitialized；
+            // 换成具名 pair 再取 first/second，语义不变：同一次 co_await、同一个处置判定
+            auto consumed = co_await consumeFrame(std::move(*frame));
+            if (consumed.first == FrameDisposition::Continue)
             {
                 continue;
             }
-            co_return std::move(message);
+            co_return std::move(consumed.second);
         }
     }
 
@@ -385,12 +387,13 @@ namespace AsynGyanis::Net
                 co_return std::nullopt;
             }
 
-            auto [disposition, message] = co_await consumeFrame(std::move(*frame));
-            if (disposition == FrameDisposition::Continue)
+            // 同上：GCC 15 对结构化绑定的匿名临时对象误报 maybe-uninitialized，取具名 pair 的成员
+            auto consumed = co_await consumeFrame(std::move(*frame));
+            if (consumed.first == FrameDisposition::Continue)
             {
                 continue;
             }
-            co_return std::move(message);
+            co_return std::move(consumed.second);
         }
     }
 
@@ -508,23 +511,27 @@ namespace AsynGyanis::Net
     {
         // 压缩只对数据消息生效（控制帧从不压缩，RFC 7692 §6.1）；压不动就原样发——
         // 压缩是带宽优化，而发一条对端解不开的帧比不压严重得多
-        const bool                 isDataMessage = opCode == WebSocketOpCode::Text || opCode == WebSocketOpCode::Binary;
-        std::optional<std::string> compressedPayload;
+        // 收成「普通 string + 标志位」而不是让 optional<string> 一直走到 string_view 转换：
+        // GCC 15 在 -O3 下读不出 optional 的 engaged 守卫，会沿那条内联路径报 -Wmaybe-uninitialized
+        // （与 WebSocketClient::prepareFrame 同一口径，本档 -Werror 会让整个打包构建停在这里）
+        const bool  isDataMessage = opCode == WebSocketOpCode::Text || opCode == WebSocketOpCode::Binary;
+        std::string compressedPayload;
+        bool        isCompressed = false;
         if (m_deflateWindow.has_value() && isDataMessage)
         {
-            compressedPayload = deflateWebSocketMessage(payload, m_deflateWindow->compressBits);
+            const std::optional<std::string> compressed = deflateWebSocketMessage(payload, m_deflateWindow->compressBits);
             // 每条消息都从空字典开始（本端协商了两条 no_context_takeover），因此这条判据零成本可得：
             // 压完不比原文短就按未压缩帧发。RFC 7692 §7.3 正是这样要求禁用上下文接管的一端的——
             // 短消息（"hello" 压成 7 字节）在空字典下几乎必然膨胀，而 RSV1 一置位就把 inflate 摊给了对端
-            if (compressedPayload.has_value() && compressedPayload->size() >= payload.size())
+            if (compressed.has_value())
             {
-                compressedPayload.reset();
+                compressedPayload = *compressed;
+                isCompressed      = compressedPayload.size() < payload.size();
             }
         }
-        const std::string_view payloadToSend = compressedPayload.has_value() ? std::string_view(*compressedPayload) : payload;
-
+        const std::string_view payloadToSend = isCompressed ? std::string_view{compressedPayload} : payload;
         // 编码结果按值持有：它是本次 co_await 期间发送回调所读字节的唯一来源
-        const std::string frameBytes = encodeWebSocketFrame(opCode, payloadToSend, true, compressedPayload.has_value());
+        const std::string frameBytes = encodeWebSocketFrame(opCode, payloadToSend, true, isCompressed);
 
         // 置位「有一帧在写」：会话收尾据此避免把自己的 Close 插进这次写里（两条写路径的字节会互相穿插）
         const WriteInFlightScope writeGuard(m_isWriteInFlight);
