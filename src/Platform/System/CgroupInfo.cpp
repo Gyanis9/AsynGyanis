@@ -29,6 +29,9 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 一个控制器在本进程 cgroup 层级里的位置
+         * @details isUnified 决定后续把 relativePath 拼到哪个根上：v1 是 /sys/fs/cgroup/<控制器>，
+         *          v2 就是 /sys/fs/cgroup 本身。合成一个结构而不是两个 optional 分支，是为了让调用点
+         *          只判断「有没有位置」，层级差异留在解析处消化。
          */
         struct ControllerLocation
         {
@@ -38,6 +41,9 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 由 /proc/self/cgroup 解析出的控制器位置表
+         * @details 三种部署的读法不同：v2 只有 0:: 行（用 unifiedRelativePath），v1 每个控制器一行
+         *          （用 memory / pids），混合部署两者都有——此时 v1 的控制组路径与 v2 的不是同一个
+         *          目录，必须分别保留，不能只留一份路径。
          */
         struct CgroupLayout
         {

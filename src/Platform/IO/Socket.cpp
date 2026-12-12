@@ -11,8 +11,14 @@ namespace AsynGyanis::Platform
 {
     namespace
     {
-        /// 无效描述符统一在这里拦下：Windows 的 SOCKET 是无符号的，-1 直接传进系统调用会触发
-        /// 有符号/无符号转换告警，且回报的错误码不如「不是套接字」准确
+        /**
+         * @brief 无效描述符统一在这里拦下
+         * @details 判据取 >= 0 而不是 != -1：Windows 的 SOCKET 是无符号的，-1 直接传进系统调用会触发
+         *          有符号/无符号转换告警，回报的错误码也不如「不是套接字」准确。拦下时先把平台错误码
+         *          置成 kNotASocket，调用方读到的失败原因才与真实原因一致。
+         * @param descriptor 待检查的描述符
+         * @return bool true 表示已判定无效并写好了错误码（调用方应就此返回），false 表示可以继续
+        */
         bool rejectInvalidDescriptor(const int descriptor) noexcept
         {
             if (descriptor >= 0)

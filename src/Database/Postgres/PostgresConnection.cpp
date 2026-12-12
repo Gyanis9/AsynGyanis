@@ -292,6 +292,9 @@ namespace AsynGyanis::Database
 
         /**
          * @brief PGresult 的自定义释放器，用来罩住「已取出、尚未交给结果集」这段所有权真空
+         * @details 取出的 PGresult 在交给结果集之前没有任何容器持有它，中途抛异常就会漏掉一次
+         *          PQclear；做成 unique_ptr 的删除器后，这条真空段由栈展开兜住。删除器无可变状态、
+         *          按值传递，一个实例即可服务所有结果集。
          */
         struct ResultReleaser
         {
@@ -311,6 +314,9 @@ namespace AsynGyanis::Database
 
         /**
          * @brief 一个待下发的连接参数（libpq 的关键字/取值对）
+         * @details keyword 指向 libpq 的常量字符串（如 "host"），本结构不持有它；text 由本结构持有，
+         *          保证 c_str() 的指针在结构存活期间有效。两者分开而不是各存一个 std::string，是因为
+         *          PQconnectdbParams 只收 const char*，必须让「值」有稳定的存储位置。
          */
         struct ConnectionParameter
         {
@@ -383,7 +389,12 @@ namespace AsynGyanis::Database
             return connectionParameters;
         }
 
-        /// 由连接参数序列生成的两组指针（两个以空指针收尾的平行数组）
+        /**
+         * @brief 由连接参数序列生成的两组指针（两个以空指针收尾的平行数组）
+         * @details keywords 与 values 必须等长且逐项对应，末尾各带一个空指针当终止符——libpq 靠它
+         *          判断参数列表到此为止，漏掉就会越界读后面的栈内容。数组元素只是参数序列里 std::string
+         *          的视图，源序列必须活到 PQconnectdbParams 返回为止。
+        */
         struct ConnectionParameterPointers
         {
             std::vector<const char *> keywords; ///< 关键字指针数组，末尾一个空指针

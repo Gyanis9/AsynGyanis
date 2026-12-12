@@ -131,7 +131,12 @@ namespace AsynGyanis::Net
                 return m_bytes.size() - m_offset;
             }
 
-            /// 是否已到载荷末尾
+            /**
+             * @brief 是否已到载荷末尾
+             * @details 判据是 offset >= size 而不是相等：越界读取已由各 take* 的边界检查拦下，这里的 >= 让
+             *          「游标恰好推到末尾」与「推过头」都算末尾，解码循环不会因为一次多推而空转。
+             * @return bool 游标已到或越过末尾时为 true
+            */
             [[nodiscard]] bool atEnd() const noexcept
             {
                 return m_offset >= m_bytes.size();

@@ -350,7 +350,15 @@ namespace AsynGyanis::Database
             int  fileDescriptor{-1}; ///< 底层描述符（建立时从上下文带走，关闭与 SSL 一起归 close 钩子管）
         };
 
-        /// 把错误写进 hiredis 的公开错误槽（与 net.c 里 __redisSetError 的可见效果一致；那是内部符号，不链接它）
+        /**
+         * @brief 把错误写进 hiredis 的公开错误槽
+         * @details 与 net.c 里 __redisSetError 的可见效果一致，但没有链接那个内部符号；errstr 按
+         *          printf 语义截断到上下文自带的缓冲长度，不做任何分配，因此在 noexcept 的钩子里
+         *          可以无条件调用。
+         * @param context 要写入的 hiredis 上下文；调用点都来自库内部，非空
+         * @param errorCode 写进 err 字段的 REDIS_ERR_* 取值，上层据此把这次失败归为超时、EOF 还是 IO
+         * @param text 面向人的错误文本；只拷贝、不接管所有权
+        */
         void setContextError(redisContext *const context, const int errorCode, const char *const text) noexcept
         {
             context->err = errorCode;
@@ -363,7 +371,16 @@ namespace AsynGyanis::Database
             return Core::InetAddress::parseLiteral(host, 0).has_value();
         }
 
-        /// 读写钩子共用的失败出口：把 OpenSSL 的读数摘成一段话（超时与协议错误分开写）
+        /**
+         * @brief 读写钩子共用的失败出口：把 OpenSSL 的读数摘成一段话
+         * @details 超时与协议错误分开归因：SSL_ERROR_SYSCALL 且 errno 为 ETIMEDOUT 时判成
+         *          REDIS_ERR_TIMEOUT（重连策略据此决定能否立刻重试），其余系统调用失败按
+         *          REDIS_ERR_IO；非 SYSCALL 的读数取 ERR_get_error() 的文本，错误队列为空时写
+         *          「无错误详情」而不是空串。各路明细都先截到 120 字节，拼进 256 字节缓冲不会溢出。
+         * @param context 要写入错误槽的上下文
+         * @param sslError SSL_get_error 的返回值
+         * @param action 动作名（「TLS 读」「TLS 写」），拼在文案前缀上
+        */
         void setContextErrorFromSsl(redisContext *const context, const int sslError, const char *const action) noexcept
         {
             char message[256]{};
@@ -401,7 +418,17 @@ namespace AsynGyanis::Database
             }
         }
 
-        /// 读钩子：契约见 hiredis 的 redisContextFuncs（>0 字节数；0=可重试；<0=不可恢复且错误已写进上下文）
+        /**
+         * @brief 读钩子：按 hiredis 的 redisContextFuncs 契约把 SSL_read 的读数翻成三态
+         * @details 返回 0 表示可以重试（WANT_READ / WANT_WRITE），上层据此回到事件循环等下一次
+         *          可读，而不是把它当成「对端没发数据」；收到 close_notify 记 REDIS_ERR_EOF——那是
+         *          干净的结束符，与 IO 错误分得开，重连逻辑不会对正常关闭做退避；其余失败统一经
+         *          setContextErrorFromSsl 归因之后返回 -1。
+         * @param context hiredis 上下文，privctx 上挂着 RedisTlsSession
+         * @param buffer 接收缓冲
+         * @param bufferCapacity 本次最多可收的字节数；按 int 交给 SSL_read
+         * @return ssize_t 大于 0 为实收字节数；0 为可重试；-1 为不可恢复（错误已写进上下文）
+        */
         ssize_t redisTlsRead(redisContext *context, char *buffer, const size_t bufferCapacity) noexcept
         {
             auto *const session       = static_cast<RedisTlsSession *>(context->privctx);
@@ -424,7 +451,15 @@ namespace AsynGyanis::Database
             return -1;
         }
 
-        /// 写钩子：从上下文的 obuf 里续写（与 hiredis 默认写钩子同一取材口径），部分写由上层游标推进
+        /**
+         * @brief 写钩子：从上下文的 obuf 里续写
+         * @details 取材口径与 hiredis 默认写钩子一致：obuf 里剩下的全部字节交给 SSL_write，返回
+         *          的已写字节数由上层游标推进，因此部分写不必在这里循环；WANT_READ / WANT_WRITE 返回
+         *          0 交还事件循环，其余失败经 setContextErrorFromSsl 归因。obuf 为空是常态（没有待发
+         *          数据），直接返回 0 不碰 SSL。
+         * @param context hiredis 上下文，待发数据挂在 obuf 上
+         * @return ssize_t 大于 0 为本次写出的字节数（可能小于待发量）；0 为可重试；-1 为不可恢复
+        */
         ssize_t redisTlsWrite(redisContext *context) noexcept
         {
             auto *const  session      = static_cast<RedisTlsSession *>(context->privctx);
@@ -447,7 +482,13 @@ namespace AsynGyanis::Database
             return -1;
         }
 
-        /// 关闭钩子：收 TLS 会话与服务端描述符（redisFree 第一步就调它，此后 free_privctx 收本结构）
+        /**
+         * @brief 关闭钩子：收 TLS 会话与服务端描述符
+         * @details redisFree 的第一步就调用它，此后 funcs->free_privctx 才收本结构，所以这里只关
+         *          资源、不释放 session 本身。SSL_shutdown 是 best-effort：对端多半已经走了，发不出
+         *          close_notify 也不影响本端收尾；两步都各自判空并把字段复位，重复调用不会二次关闭。
+         * @param context hiredis 上下文；privctx 为空时直接返回
+        */
         void redisTlsClose(redisContext *context) noexcept
         {
             auto *const session = static_cast<RedisTlsSession *>(context->privctx);
@@ -469,6 +510,13 @@ namespace AsynGyanis::Database
             }
         }
 
+        /**
+         * @brief free_privctx 钩子：释放会话结构自身
+         * @details 只 delete 结构，不碰 SSL 与描述符——它们已被 redisTlsClose 收走，再关一次就是重复
+         *          关闭（那时编号可能已被别的连接复用）。顺序由 hiredis 的 redisFree 保证：先 close、
+         *          后 free_privctx。
+         * @param privctx 指向 RedisTlsSession 的指针；为空时 delete 本身安全
+        */
         void redisTlsFreeSession(void *const privctx) noexcept
         {
             delete static_cast<RedisTlsSession *>(privctx);

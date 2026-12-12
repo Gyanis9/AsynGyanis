@@ -81,7 +81,12 @@ namespace AsynGyanis::Net
         /// rate_limit 子段支持的键
         constexpr std::array<std::string_view, 2> kRateLimitKeys{"requests_per_second", "burst_capacity"};
 
-        /// parser_limits 的结构体字段名与配置键一一对应，指针成员便于逐项读取时不写八遍重复代码
+        /**
+         * @brief parser_limits 的结构体字段名与配置键一一对应
+         * @details 用成员指针而不是「键名 + 手动 switch」，是为了让逐项读取只写一遍循环：新增一个限额
+         *          只需往 kParserLimitBindings 里加一行，键集与字段集的长度由 kParserLimitsKeys.size()
+         *          在编译期对齐，漏配会直接把数组长度断言打破。
+        */
         struct ParserLimitBinding
         {
             std::string_view name;                 ///< 配置键名

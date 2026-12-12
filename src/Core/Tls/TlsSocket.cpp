@@ -104,7 +104,13 @@ namespace AsynGyanis::Core
             static_cast<void>(handles);
         }
 
-        /// 握手成功那一刻记一笔：先数总量再判复用，两条读数才不会互相错开
+        /**
+         * @brief 握手成功那一刻记一笔：先数总量再判复用，两条读数才不会互相错开
+         * @details 复用率由两条计数相除得到，所以必须先自增总量再查 SSL_session_reused：顺序反了
+         *          在并发下会出现「复用数大于总数」的瞬时读数，监控侧算出的比率会大于 1。两条计数都
+         *          用 relaxed 序即可，指标只需最终一致，不必与握手过程同步。
+         * @param ssl 刚完成握手的会话；只读，所有权仍在 TlsSocket（本函数不碰引用计数）
+        */
         void noteHandshakeCompleted(const SSL *const ssl) noexcept
         {
             ensureHandshakeMetricsRegistered();
@@ -358,8 +364,14 @@ namespace AsynGyanis::Core
             throw Base::InvalidArgumentException("TLS 写入的长度超出单次调用上限（底层接口按 int 收长度）：请分批写入");
         }
 
-        // 出口统一落旗：牌子留在异常路径上会把读侧永久锁在让轮里，而那时连接已经不能用了。
-        // 成功返回也走这里——写侧把待发记录收掉之后，读侧就不再受这条规矩约束
+        /**
+         * @brief 写侧让轮标志的 RAII 卫兵：任何出口都统一落旗
+         * @details 牌子留在异常路径上会把读侧永久锁在让轮里，而那时连接已经不能用了——等于把一次
+         *          可自愈的等待变成死锁。成功返回同样要经过它：写侧收掉待发记录之后，读侧就不再受这条
+         *          规矩约束。因此落旗放进析构，异常展开与协程帧被销毁时都能落到，不必在几条出口前各写一遍。
+         * @note 持裸指针而非引用：卫兵只活在 asyncSend 的协程帧里，指向所属 TlsSocket 的
+         *       m_isWritePending；TlsSocket 不可移动，指针在卫兵存活期内不会失效。
+        */
         struct WritePendingGuard
         {
             explicit WritePendingGuard(bool *const flag) noexcept : m_flag(flag)
