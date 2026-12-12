@@ -49,7 +49,15 @@ namespace AsynGyanis::Net
     class ASYN_NET_API OtlpLogSink final : public Base::LogSink
     {
     public:
-        /// 出口参数
+        /**
+         * @brief 出口参数：发到哪、多久发一次、队列能积多少
+         * @details 这些项全是值语义的配置，成组传入并在构造时一次校验完，之后不再变更——运行期改地址
+         *          或改批量会让「已入队但还没发」的记录归谁不清楚，因此不提供改配入口。
+         *          三处时限分工不同：requestTimeout 管单次 POST，exportInterval 管攒批周期，
+         *          shutdownTimeout 管析构时最后一轮的最长等待，三者互不包含。
+         *          两个上限各管一头：maximumPendingRecordCount 是队列深度（超出即按丢弃计），
+         *          maximumBatchRecordCount 是单批条数；上限为 0 或时限非正会被构造函数拒绝。
+         */
         struct Configuration
         {
             std::string                        endpoint{};                      ///< 必填，形如 http(s)://collector:4318/v1/logs

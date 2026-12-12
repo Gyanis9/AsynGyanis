@@ -92,23 +92,45 @@ namespace AsynGyanis::Net
     // 各帧的字段结构：只放该帧自己的字段，不留「本类型用不上」的空位
     // ============================================================================
 
-    /// PADDING 帧（§19.1）：无字段，出现即纯填充
+    /**
+     * @brief PADDING 帧（§19.1）：无字段，出现即纯填充
+     * @details 解码时一段连续的 0x00 被合成一个本结构，而不是一个字节一个帧：1200 字节的路径验证包里
+     *          几乎全是填充，逐字节成帧会让解出的 variant 数量随包长线性膨胀，而填充本身没有任何
+     *          需要逐字节保留的语义（重编码只管补足长度）。所以「一个 QuicPaddingFrame」的含义是
+     *          「这里有一段填充」，具体多长由编码侧按需要重新决定。
+     */
     struct ASYN_NET_API QuicPaddingFrame
     {
     };
 
-    /// PING 帧（§19.2）：无字段
+    /**
+     * @brief PING 帧（§19.2）：无字段
+     * @details 「收到一个 PING」这件事本身就是全部信息：对端要一次确认，以验证路径仍然可用。
+     *          因为没有字段，编解码两侧只需要一个类型位——解码产出本结构、编码写回 0x01，上层据
+     *          「收到了它」安排确认，不依赖任何载荷内容。
+     */
     struct ASYN_NET_API QuicPingFrame
     {
     };
 
-    /// HANDSHAKE_DONE 帧（§19.20）：无字段，只允许出现在 1-RTT 包里
+    /**
+     * @brief HANDSHAKE_DONE 帧（§19.20）：无字段，只允许出现在 1-RTT 包里
+     * @details 没有字段却不可省略：它是「握手确认完成」的唯一线上信号，客户端据此丢弃握手密钥。
+     *          允许出现的包层与方向（服务端发、1-RTT 包）已经把它限定清楚，所以出现与否就是
+     *          全部语义，不需要再带状态。
+     */
     struct ASYN_NET_API QuicHandshakeDoneFrame
     {
     };
 
     /**
      * @brief 一段连续被确认的包号区间（RFC 9000 §19.3.1 的 Gap + ACK Range Length 对）
+     * @details 线上写的是「相对上一区间的 gap 与长度」，本结构存的却是绝对包号的两端：解码时按
+     *          largest = previous_smallest - gap - 2 逐段递推，编码时反推 gap。于是上层做丢包检测
+     *          不必自己重算，也不必区分「首区间用 First ACK Range、其余用 Gap」这处线上差异——
+     *          差异被关在编解码两函数里，不再外溢到每个使用者。
+     * @note 两端都存是有意的冗余：区间内包号连续，只存一端也能推出另一端，但每个消费者都要多算
+     *       一次，而「端点含不含」的差一错误会在每处重演一遍。
      */
     struct ASYN_NET_API QuicAcknowledgementRange
     {
@@ -136,7 +158,12 @@ namespace AsynGyanis::Net
         std::array<std::uint64_t, 3>          ecnCounts{};             ///< 依次是 ECT(0)、ECT(1)、ECN-CE 的包数
     };
 
-    /// RESET_STREAM 帧（§19.4）：告知对端本端不再发送这条流的剩余数据，收尾长度由本帧给出
+    /**
+     * @brief RESET_STREAM 帧（§19.4）：告知对端本端不再发送这条流的剩余数据，收尾长度由本帧给出
+     * @details 三个字段都是终值，不是「这一次发送」的取值：判丢后补发的那一份必须逐字相同（§13.3），
+     *          否则对端会拿着一个比实际数据更短的收尾长度判协议错误。正因如此本结构是恢复层的
+     *          记账单位——登记一份、确认时落定、判丢时原样再发，而不是每次重新构造。
+     */
     struct ASYN_NET_API QuicResetStreamFrame
     {
         std::uint64_t streamId{0};             ///< 流号
@@ -144,7 +171,12 @@ namespace AsynGyanis::Net
         std::uint64_t finalSize{0};            ///< 本端发送侧的收尾长度，重发时不得改变（§13.3）
     };
 
-    /// STOP_SENDING 帧（§19.5）：要求对端别再往这条流上发
+    /**
+     * @brief STOP_SENDING 帧（§19.5）：要求对端别再往这条流上发
+     * @details 本帧只是请求，不是收口：流真正结束要等对端回一个 RESET_STREAM，所以这里没有收尾
+     *          长度。applicationErrorCode 是建议对端在 RESET_STREAM 里带回的取值，对端可以不照抄——
+     *          判断某条流到底怎么了，看的是对端的 RESET_STREAM，不是本帧有没有发出去过。
+     */
     struct ASYN_NET_API QuicStopSendingFrame
     {
         std::uint64_t streamId{0};             ///< 流号
@@ -153,6 +185,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief CRYPTO 帧（§19.6）
+     * @details offset 是「加密握手流」上的字节偏移，与 STREAM 帧的流号无关：握手数据没有流号、
+     *          也没有 FIN，每条连接按加密级别各有一条隐含的握手流。重装、去重与乱序排序都归上层，
+     *          本结构只交代「这段字节落在哪个偏移」。
      * @note data 是指向报文载荷的视图，载荷必须活得比本帧久；本层不拷贝握手字节。
      */
     struct ASYN_NET_API QuicCryptoFrame
@@ -163,6 +198,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief NEW_TOKEN 帧（§19.7）
+     * @details 令牌内容对本层不透明：地址验证是上层的策略，本层只把这段字节从对端搬到上层，由上层
+     *          决定下次连接时要不要回送。因此这里不解析、不校验、也不预分配——解析它等于把「谁算
+     *          有效令牌」的定义从服务端挪到客户端。
+     * @note token 是指向报文载荷的视图，载荷必须活得比本帧久。
      */
     struct ASYN_NET_API QuicNewTokenFrame
     {
@@ -216,13 +255,23 @@ namespace AsynGyanis::Net
         bool                          isFinal{false}; ///< FIN 位：本段之后流结束
     };
 
-    /// MAX_DATA 帧（§19.9）：连接级的累计接收上限
+    /**
+     * @brief MAX_DATA 帧（§19.9）：连接级的累计接收上限
+     * @details 值是对端「整个连接还能发多少累计字节」的绝对上限，不是增量：重复到达或乱序迟到的
+     *          旧值（小于已生效上限）必须忽略，否则一次乱序就能把额度缩回去。它只管连接级总量，
+     *          单条流另由 MAX_STREAM_DATA 约束——两道闸都放开，数据才发得动。
+     */
     struct ASYN_NET_API QuicMaxDataFrame
     {
         std::uint64_t maximumData{0}; ///< 本端在整个连接上愿意接收的最大累计偏移
     };
 
-    /// MAX_STREAM_DATA 帧（§19.10）：单条流的累计接收上限
+    /**
+     * @brief MAX_STREAM_DATA 帧（§19.10）：单条流的累计接收上限
+     * @details 按流号给出的绝对上限，与连接级的 MAX_DATA 是两道独立的闸：任一为满就发不动，所以
+     *          限流解除要等两边的更新都到齐。同理，小于已生效上限的旧值要忽略——乱序迟到的一份
+     *          旧上限不该把已经放开的空间收回去。
+     */
     struct ASYN_NET_API QuicMaxStreamDataFrame
     {
         std::uint64_t streamId{0};          ///< 流号
@@ -231,6 +280,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief MAX_STREAMS 帧（§19.11）
+     * @details 一个类型顶两个帧：帧类型位（0x12/0x13）只区分单向与双向，字段完全相同。两个方向
+     *          各记各的账，单向流的上限不会因为双向流用得多而变紧，反之亦然——把两者合成一个计数器
+     *          会让「对端能开几条单向流」取决于它开了几条双向流，那是另一套语义。
      */
     struct ASYN_NET_API QuicMaxStreamsFrame
     {
@@ -238,20 +290,35 @@ namespace AsynGyanis::Net
         bool          isUnidirectional{false}; ///< true 对应 0x13（单向），false 对应 0x12（双向）
     };
 
-    /// DATA_BLOCKED 帧（§19.12）：本端被连接级额度卡住
+    /**
+     * @brief DATA_BLOCKED 帧（§19.12）：本端被连接级额度卡住
+     * @details 这是一句「请求提额」的话而不是状态上报：值取本端已达到的上限，对端据此知道卡点在哪。
+     *          本层不因为收到它就自动提额——要不要放开是流控策略的事；它存在的价值是不让本端在
+     *          额度用尽后干等，除非对端恰好也发了一帧更新。
+     */
     struct ASYN_NET_API QuicDataBlockedFrame
     {
         std::uint64_t maximumData{0}; ///< 本端当前已达到的上限
     };
 
-    /// STREAM_DATA_BLOCKED 帧（§19.13）：本端被某条流的额度卡住
+    /**
+     * @brief STREAM_DATA_BLOCKED 帧（§19.13）：本端被某条流的额度卡住
+     * @details 与 DATA_BLOCKED 的分工是粒度：那条说「整条连接没额度了」，这条说「流号 streamId
+     *          这一条没额度了」。两种情况都成立时两条都该发——只发连接级的那条，对端无从知道该
+     *          给哪条流提额。
+     */
     struct ASYN_NET_API QuicStreamDataBlockedFrame
     {
         std::uint64_t streamId{0};        ///< 流号
         std::uint64_t streamDataLimit{0}; ///< 该流上已达到的上限
     };
 
-    /// STREAMS_BLOCKED 帧（§19.14）：本端想开新流但数量到顶
+    /**
+     * @brief STREAMS_BLOCKED 帧（§19.14）：本端想开新流但数量到顶
+     * @details 与 MAX_STREAMS 同构，也按单向/双向分开（0x16/0x17），因为「开到顶」这件事是两个
+     *          独立额度各自的结果。streamLimit 报的是本端已达到的流数上限，对端据此判断该把哪一边
+     *          的上限往上抬。
+     */
     struct ASYN_NET_API QuicStreamsBlockedFrame
     {
         std::uint64_t streamLimit{0};          ///< 已达到的流数上限
@@ -260,6 +327,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief NEW_CONNECTION_ID 帧（§19.15）
+     * @details 一个序号配一个连接标识加一个无状态重置令牌，三者必须成组处理：令牌是对端在该标识上
+     *          认不出包时直接回一个重置包用的，单独换标识而不换令牌会让重置包指向旧标识。
+     *          retirePriorTo 是「序号小于此值的都退休」的批量意图，与逐条发 RETIRE_CONNECTION_ID
+     *          并存，序号窗口内两种写法不能相互矛盾。
      * @note connectionId 与 statelessResetToken 是指向载荷的视图，载荷必须活得比本帧久。
      */
     struct ASYN_NET_API QuicNewConnectionIdFrame
@@ -270,7 +341,12 @@ namespace AsynGyanis::Net
         std::span<const std::uint8_t> statelessResetToken{}; ///< 16 字节无状态重置令牌
     };
 
-    /// RETIRE_CONNECTION_ID 帧（§19.16）：告知对端本端不再用某个标识收包
+    /**
+     * @brief RETIRE_CONNECTION_ID 帧（§19.16）：告知对端本端不再用某个标识收包
+     * @details 退休的是「本端不再用这个标识收包」这件事，不是「把它还回池子」：对端在同一序号上
+     *          不能再发一个新标识回来，那是另一个序号的事。因此本帧只有序号、不带任何令牌，
+     *          收下后本地必须忘掉该标识对应的重置令牌——留着它等于留一份过期的信任。
+     */
     struct ASYN_NET_API QuicRetireConnectionIdFrame
     {
         std::uint64_t sequenceNumber{0}; ///< 要退休的标识序号
@@ -278,6 +354,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief PATH_CHALLENGE 帧（§19.17）
+     * @details 8 字节探测值由发起方随机生成，对端必须在 PATH_RESPONSE 里逐字节回显——这是路径验证
+     *          的全部内容。用固定长度数组而不是 span：值必须活到回显完成，挂一份视图就得操心载荷
+     *          的生存期，而 8 字节拷贝的代价可以忽略。
      */
     struct ASYN_NET_API QuicPathChallengeFrame
     {
@@ -286,6 +365,9 @@ namespace AsynGyanis::Net
 
     /**
      * @brief PATH_RESPONSE 帧（§19.18）
+     * @details 回显的是对应的那份探测值，一个字都不能改：对端只会认与自己发出去的那份完全相等的
+     *          回显，否则路径验证不算通过。本层不校验「这是不是我发过的那份」——那需要一张未决探测
+     *          表，属于路径验证状态机，不在编解码层。
      */
     struct ASYN_NET_API QuicPathResponseFrame
     {

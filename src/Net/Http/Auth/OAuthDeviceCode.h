@@ -41,6 +41,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 设备码客户端的取值
+     * @details 全是值语义的静态配置，构造期一次校验完就不再变：两次调用之间会变的东西一律放在
+     *          `OAuthDeviceAuthorization` 里由调用方保管，本结构因此能被多个流程共用。
+     *          clientSecret 留空表示公开客户端（不发 Basic 头），这是 RFC 8628 给无后端应用的
+     *          形态，与「漏填」在线上的表现截然不同，所以不用额外开关区分。
      */
     struct OAuthDeviceCodeOptions
     {
@@ -54,6 +58,13 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 设备授权响应（RFC 8628 §3.2）
+     * @details 这份结构就是两次调用之间的全部会话状态：设备码、轮询间隔与有效期都在这里，
+     *          本件自己不记轮询进度。两个码分工不同——deviceCode 只在本端与令牌端点之间流转，
+     *          userCode 才是给人看的那一份；把两者都当「码」打日志，等于把设备码泄进日志文件。
+     *          interval 服务端没给时取 §3.2 的默认 5 秒；轮询中遇 slow_down 要在此基础上加 5 秒
+     *          并沿用新值（§3.5），判定规则见 pollingIntervalAfter()。
+     * @note expiresIn 是服务端给的相对秒数，没有绝对到期时刻：调用方想设硬截止，得在自己拿到
+     *       本结构的那一刻起算
      */
     struct OAuthDeviceAuthorization
     {

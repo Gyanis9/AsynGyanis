@@ -64,6 +64,15 @@ namespace AsynGyanis::Platform
 {
     /**
      * @brief epoll 实例 RAII 封装
+     * @details 只包住两样东西：一个 epoll 文件描述符，一份就绪事件缓冲。不做回调表也不做定时器——
+     *          上下文全部由调用方挂进 epoll_event.data.ptr，本层只负责搬运。缓冲在构造时一次定容
+     *          为 kMaximumEventCount（1024），此后不再改容量：wait() 交出去的视图指向它，扩容会让
+     *          已交出去的那份悬垂。
+     * @note wait() 返回的视图只在下一次 wait() 之前有效，且必须与 wait() 在同一线程使用；本类
+     *       不加锁，epoll 实例本身也只该被一条循环线程驱动。
+     * @note 「完成式接受/连接」在这条后端上恒不可用（supportsCompletionAccept() 等恒为 false），
+     *       对应的三个入口是恒返回 false 的空实现——留着它们是为了让上层不必为平台分支写判断，
+     *       而不是暗示这里能异步收连接。
      */
     class ASYN_PLATFORM_API Epoll
     {
@@ -80,6 +89,14 @@ namespace AsynGyanis::Platform
          */
         ~Epoll();
 
+        /**
+         * @brief 移交 epoll 描述符与就绪事件缓冲（源对象退化为空实例）
+         * @details 描述符与缓冲一起搬走：缓冲的地址变了，但缓冲内容与「谁来关闭描述符」的责任跟着走，
+         *          所以移动后源对象的描述符被置空、析构不再关闭它。已经交给调用方的就绪视图仍指向源
+         *          对象的旧缓冲，那之后一律作废——视图的寿命只到下一次 wait() 是既有约定，移动让这条
+         *          约定提前到期。源实例移动后是个空实例，它的析构成为空操作。
+         * @note 移动应发生在交出任一就绪视图之前：搬走之后再靠旧视图读事件，读到的是已释放的缓冲
+         */
         Epoll(Epoll &&) noexcept;
 
         Epoll &operator=(Epoll &&) noexcept;

@@ -50,7 +50,10 @@ namespace AsynGyanis::Base
             return m_fields;
         }
 
-        /// 本上下文是否一个字段都没有
+        /**
+         * @brief 本上下文是否一个字段都没有
+         * @return true 没有任何字段；空上下文不必挂到日志事件上（省掉一次共享指针的引用计数）
+         */
         [[nodiscard]] bool empty() const noexcept
         {
             return m_fields.empty();

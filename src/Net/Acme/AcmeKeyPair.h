@@ -31,6 +31,11 @@ namespace AsynGyanis::Net
     {
         /**
          * @brief EVP_PKEY 的归还动作
+         * @details 只做一件事：把引用计数减一，由 OpenSSL 决定何时真正释放密钥材料。做成独立的
+         *          函数对象而不是成员函数，是为了让 std::unique_ptr<EVP_PKEY, EvpKeyDeleter> 在
+         *          所有持有位置共用同一条归还路径——忘减引用造成的密钥泄漏靠约定防不住，靠类型
+         *          防得住。放在头文件里是因为 AcmeKeyPair 的成员类型要用它，而实现里的自由函数
+         *          也要用同一份，私有嵌套类型两边都够不着。
          */
         struct ASYN_NET_API EvpKeyDeleter
         {
@@ -41,7 +46,14 @@ namespace AsynGyanis::Net
             void operator()(EVP_PKEY *key) const noexcept;
         };
 
-        /// 一把密钥的公开表示：JWK 紧凑文本与它的 RFC 7638 指纹，成对算出来以免两处漂移
+        /**
+         * @brief 一把密钥的公开表示：JWK 紧凑文本与它的 RFC 7638 指纹
+         * @details 两段文本必须由同一份密钥字段一次性算出：指纹是对 JWK 成员按键名字典序重排后的
+         *          SHA-256，若两处各自拼串，任何一次字段增删都会让「发出去的 JWK」与「拿去当账户
+         *          标识的指纹」悄悄对不上，而机构侧要到下次注册才报错。放成一对而不是两个独立
+         *          取值，就是为了让这种漂移在类型层面无处发生。
+         * @note 只收公开成员：私钥不进这两段文本，指纹因此可以安全地当账户键与日志内容用。
+         */
         struct ASYN_NET_API PublicIdentity
         {
             std::string jsonWebKeyText;       ///< 只含公开成员、按键字典序排列的紧凑 JSON
@@ -88,6 +100,13 @@ namespace AsynGyanis::Net
 
         AcmeKeyPair &operator=(const AcmeKeyPair &) = delete;
 
+        /**
+         * @brief 移交密钥材料（源对象不再持有任何密钥）
+         * @details 搬的是 EVP_PKEY 句柄与已算好的公开表示：两者必须同进同退，只搬句柄而留下指纹，
+         *          移动后的对象就会拿一把密钥的公钥指纹去给另一把密钥署名。移动后源对象的句柄为空，
+         *          它的析构因此不会把引用计数减到另一半身上。源对象移动后不再持有可用密钥，任何取公钥
+         *          或签名的调用都落在空句柄上。注：本声明的参数只有类型、没有名字，故不写 @param。
+         */
         AcmeKeyPair(AcmeKeyPair &&) noexcept;
 
         AcmeKeyPair &operator=(AcmeKeyPair &&) noexcept;

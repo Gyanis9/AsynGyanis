@@ -49,8 +49,21 @@ namespace AsynGyanis::Platform
         public:
             Handle() = default;
 
+            /**
+             * @brief 析构：释放平台侧句柄，不终止仍在运行的进程
+             * @details 与 close() 同一套收口动作，因此析构是「幂等释放」而不是「结束子进程」；
+             *          移动走之后源对象是无效句柄，析构什么也不做。
+             */
             ~Handle();
 
+            /**
+             * @brief 移交句柄所有权（源对象退化为无效句柄）
+             * @details 句柄是「谁关谁负责」的资源：移动后源对象的 pid 与句柄都被清掉，它的析构
+             *          不会再关一次、也不会去回收那个 pid。因此一个子进程的收尾始终只有一个持有者，
+             *          不会出现两份对象先后对同一个 pid 动手（POSIX 上那会打到复用该号的无关进程）。
+             * @param other 源句柄；移动后 isValid() 为 false，close() 与各观察接口成为空操作
+             * @note 移动构造函数不检查目标状态，与其它移动构造函数一致
+             */
             Handle(Handle &&other) noexcept;
 
             Handle &operator=(Handle &&other) noexcept;
@@ -129,6 +142,11 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 启动参数
+         * @details 只描述「起什么、怎么起」，不含任何观察或收口的开关：句柄一旦交出，后续的等待、
+         *          取退出码、终止都由 Handle 上的显式方法承担，进程生命周期不被参数表暗中左右。
+         *          两个终止相关的开关按平台各补一半（ownProcessGroup 只在 Windows 上有意义、
+         *          killWithParent 是对 POSIX 既有约定的追平），默认值一律取「不做额外保护」：
+         *          要不要在多进程部署里活下来是调用方的决定，不该由本层替它默认。
          */
         struct LaunchOptions
         {

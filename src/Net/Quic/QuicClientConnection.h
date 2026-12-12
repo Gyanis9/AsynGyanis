@@ -53,6 +53,14 @@ namespace AsynGyanis::Net
 {
     /**
      * @brief 一条到服务端的 QUIC 连接
+     * @details 本类只做出站侧的编排：把 TLS 上下文、UDP 套接字与 QuicConnection 状态机装配起来，
+     *          自己不复制一份连接状态机——帧语义与连接状态仍由 QuicConnection 一处定义，否则两端
+     *          对同一帧的解读迟早分叉。
+     *          推进靠两条协程：connect() 带着握手看门狗跑到握手完成；之后 runExpiryLoop() 按
+     *          nextExpiry() 分片唤醒（每觉不超过 100ms），落实 PTO 重传与空闲超时——只有 pumpOnce()
+     *          挂在收包上时，对端一沉默就永远等不到期点。
+     * @note 所有接口都只在构造时交来的那条事件循环线程上调用，内部不加锁（与「一条连接归一条
+     *       循环」的约定同口径）。停止或对端收口后，未取走的接收数据留在对象里直到析构。
      */
     class ASYN_NET_API QuicClientConnection
     {
@@ -256,7 +264,14 @@ namespace AsynGyanis::Net
         [[nodiscard]] Platform::SocketAddress localAddress() const noexcept;
 
     private:
-        /// 一条流在本端的接收账：已到达、还没被取走的字节，加上对端是否已收尾
+        /**
+         * @brief 一条流在本端的接收账：已到达、还没被取走的字节，加上对端是否已收尾
+         * @details 按流号记在 m_incoming 里：noteStreamData() 往里追加，takeReceivedData() 取走并
+         *          清空。两件事必须同处：字节一旦被取走就再也判断不出「这条流是否已收尾」，而收尾
+         *          标记要与最后一批数据同批看见，否则调用方会先读到空数据、再误以为流还开着。
+         * @note 没有转交出口（m_streamDataSink 为空）时，这份账就是数据唯一的落点；表项取空后
+         *       不删——重发到达仍要能追加
+         */
         struct IncomingStreamState
         {
             std::vector<std::uint8_t> receivedBytes{};            ///< 自上次取走之后到达的字节

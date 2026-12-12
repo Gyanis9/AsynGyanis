@@ -24,6 +24,14 @@ namespace AsynGyanis::Core
 {
     /**
      * @brief IPv4/IPv6 网络地址封装类
+     * @details 本类只负责「文本/字节 → 一个可比较的地址对象」，不做连接、也不携带解析策略：
+     *          内部固定用 sockaddr_storage 加长度成对保存，IPv4 与 IPv6 因此共用同一套成员函数，
+     *          调用方不必在 sockaddr_in / sockaddr_in6 之间分支。
+     *          「是不是同一个对端」一律按 canonicalBytes() 的派生长度比较，而不是比 sockaddr 原始字节——
+     *          结构体尾部的填充（如 sin_zero）会随收包路径变化，比原始字节会把同一地址判成不同。
+     *          解析上刻意分成两条路：IP 字面量走 parseLiteral() 自己按严格文法解析，只有真正的主机名
+     *          才交给 getaddrinfo()。代价是本层要维护一份文法校验，换来的是结果不受本机地址族配置
+     *          与各平台「%接口名」判断差异的影响。
      * @note 内部统一按 sockaddr_storage 存储，屏蔽 sockaddr_in / sockaddr_in6 的差异
      * @note IPv6 文本可带 RFC 4007 §11 的「%作用域」后缀（数字接口号或本机接口名），解析成
      *       sockaddr_in6::sin6_scope_id；链路本地地址（fe80::/10）不带作用域时无法确定是哪块网卡，

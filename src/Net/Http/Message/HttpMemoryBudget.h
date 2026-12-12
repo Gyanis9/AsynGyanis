@@ -135,6 +135,7 @@ namespace AsynGyanis::Net
              * @brief 移交占用（源对象交出额度，不再负责归还）
              * @details 待服务记录随容器移动时必须能跟着走：额度属于「哪条流的正文」，
              *          移动后由新的持有者归还；被移动走的对象变成空会话，析构时无事可做
+             * @param other 源占用对象；移动后其预算指针与已占字节都被清零，再析构也不会归还任何额度
              */
             Reservation(Reservation &&other) noexcept : m_budget(other.m_budget), m_reservedBytes(other.m_reservedBytes)
             {

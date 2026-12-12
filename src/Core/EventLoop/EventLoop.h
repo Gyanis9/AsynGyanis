@@ -104,14 +104,22 @@ namespace AsynGyanis::Core
     [[nodiscard]] ASYN_CORE_API std::size_t unregisteredEventLoopCount() noexcept;
 
     class IoWatcher;
+    class IoWatcher;
     /**
      * @brief 每线程一个的事件循环，封装 epoll 事件监控与协程调度
+     *
+     * @details 一个实例绑一条线程：事件后端、协程调度器与定时器队列都是它的成员，所以「在哪条线程上跑」
+     *          由「在哪个实例上跑」直接决定，不用另传线程上下文。跨线程投递靠一条唤醒描述符：别的线程写它、
+     *          本线程在等待里醒来，投递队列因此不必上锁——真正的交接只发生在醒来的那一刻。
+     *          成员声明顺序就是销毁顺序的取反：m_timerQueue 声明在最后，因而最先销毁，定时器与已注册的
+     *          观察者都先于事件后端消失，析构期间不会有人再往已关闭的后端上注册。
      *
      * @note 一个实例一个运行生命周期：stop() 置下的停止请求是粘性的，此后再调用 run() 都会
      *       立刻返回（不会阻塞、也不会重新开始跑）——这个取舍保证「先 stop() 后 run()」的时序
      *       不丢停止请求，而 start() 之后立刻 stop() 正是常见写法；需要重新运行请新建实例。
+     * @note 构造与析构都要在将要运行它的那条线程上做：后端句柄与唤醒描述符没有跨线程的生命周期约定，
+     *       交给别的线程析构等于在一条已经不存在的循环上收尾。
      */
-    class IoWatcher;
     class ASYN_CORE_API EventLoop
     {
     public:

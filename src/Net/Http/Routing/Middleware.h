@@ -327,6 +327,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief CORS 策略，corsMiddleware 的可选项集合
+     * @details 默认取「放开任意来源、不携带凭据」：这是浏览器侧最宽松也最安全的一档——不声明凭据时，通配
+     *          来源只让别人读得到公开响应，读不到与用户身份相关的东西。反过来，allowCredentials 一旦为 true，
+     *          allowOrigin 就不能再是通配符（凭据加任意来源等于让任何站点带着用户 cookie 读响应），该组合由
+     *          corsMiddleware 在装配期直接拒掉，而不是运行时悄悄改写其中一个。
+     * @note 五个字段都是线上原样回显的头部取值，本层不做语法归一：写法由策略给定，写错即装配期错误
      */
     struct ASYN_NET_API CorsPolicy
     {
@@ -484,6 +489,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief traceContextMiddleware 的策略开关
+     * @details 三个开关只决定「新建什么」，不决定「改写什么」：带着合法 traceparent 的请求一律沿用上游的
+     *          trace-id 与采样位，本中间件不替上游重新抽签——采样位中途翻转会让同一条链路的头尾落进不同的
+     *          采样集合，统计口径就此分裂。
+     * @note 前两个开关是两件事：isGeneratedWhenAbsent 管「链路从哪开始」，isSampledByDefault 只管「本端新起的
+     *       那条采不采」。上游给了合法链路时后者不再起作用
      */
     struct ASYN_NET_API TraceContextOptions
     {
@@ -626,6 +636,7 @@ namespace AsynGyanis::Net
             // 置位结束标志：看门狗最迟在当前睡眠分片末尾看到它并正常完成
             state->isChainFinished = true;
 
+            // 回收看门狗协程帧：
             // 回收看门狗协程帧：就地首拍保证本协程必然已经开跑——要么挂在定时器分片上、
             // 要么已停在终结点，两种状态销毁帧都安全（帧内 Timer 随帧析构注销登记），
             // 不必等它自己按分片醒来（最长 25ms，而此刻已经不需要它了）。
@@ -685,6 +696,14 @@ namespace AsynGyanis::Net
      */
     inline MiddlewareFunc rateLimiterMiddleware(const std::size_t maximumRequestCount, const std::chrono::milliseconds windowDuration)
     {
+        /**
+         * @brief 固定窗口的计数账：本窗口起点与已放行的请求数
+         * @details 装进 shared_ptr 由所有副本的 lambda 共享：中间件函数按值复制，计数必须落在同一份账上，
+         *          否则每个副本各数各的，实际上限会随拷贝次数悄悄放大。窗口不是定时滚动的，而是在请求到达时
+         *          惰性判断——过期就地重置起点、计数归零，因此没有后台定时器，开销也只在有请求时产生。
+         * @note 固定窗口的两个已知偏差（临界突发、额度按实例算）见 rateLimiterMiddleware() 的 @warning：
+         *       这里刻意不修，修了就变成滑动窗口或全局令牌桶，那是另一个中间件的事。
+         */
         struct WindowBucket
         {
             std::chrono::steady_clock::time_point windowStartTimePoint{std::chrono::steady_clock::now()}; ///< 本窗口起点
@@ -1425,6 +1444,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 请求正文解压中间件的档位
+     * @details 这里只有一道闸：解压出口的上界。压缩比由对端决定，不设上界等于让几百字节的请求决定本进程
+     *          分配多少内存，所以默认值不是「足够大」而是「与正文上限同一档」。解压前的长度限制归解析层
+     *          （HttpParserLimits）管，两处各管一段，不在本结构里重复表达。
+     * @note 装配时把它与 parserLimits.maximumBodySize 对准同一份配置：两处取不同值会造出「收得下但解不出」
+     *       或「解得出但收不下」两种半截形态，且都只在某个尺寸区间里才出现，最难复现
      */
     struct ASYN_NET_API RequestDecompressionOptions
     {
