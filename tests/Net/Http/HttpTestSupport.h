@@ -708,7 +708,6 @@ namespace AsynGyanis::Net
          * @brief 注册一条「进门即置标记、按住一段时间再回正文」的 POST 路由
          * @details 全局在途正文预算要能在「处理器还在跑」这段时间里看到占用，才有跨请求/跨流的
          *          判定可测；定时等待挂在服务端自己的循环上，因此这期间另一条连接或另一条流照常
-       
          *          能被服务。SlowRouteOptions 那条是 GET 无正文，装不下带正文的请求
          * @param router 目标路由器
          * @param loop 承载定时器的事件循环
