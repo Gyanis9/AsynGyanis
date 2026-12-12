@@ -11,6 +11,9 @@ namespace AsynGyanis::Database
     {
         /**
          * @brief 结果集存活期间的取消回调：只握裸连接指针，在请求停止的那条线程上同步执行
+         * @details 裸指针是刻意的：回调挂在驱动上、生命周期由 ResultConnectionLease 管，
+         *          回调里再引一份所有权就成了环。连接在读结果期间一直由租约持有，因此回调
+         *          看到的指针始终有效；requestQueryCancel 只置一个标志，不阻塞、不抛。
          */
         struct ResultCancelAction
         {
@@ -43,6 +46,11 @@ namespace AsynGyanis::Database
             {
             }
 
+            /**
+             * @brief 先摘取消回调，再按令牌决定归还连接还是丢弃
+             * @details 被取消过的连接可能停在半条语句或半个事务上，交回池里复用会污染下一个
+             *          借用方，因此整条连接丢弃而不归还。
+             */
             ~ResultConnectionLease()
             {
                 // 先摘回调再动连接：回调可能在别的线程上正调用 requestQueryCancel，reset 会等它跑完

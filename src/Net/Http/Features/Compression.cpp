@@ -18,6 +18,11 @@ namespace AsynGyanis::Net
         // 工作区），与 permessage-deflate 侧重建 deflate 状态同源的浪费——每条响应一次，短正文上固定开销占比很高。
         // ZSTD_compressCCtx 用外部上下文做单段压缩、每次自行复位并按入参应用压缩级别，产出与 ZSTD_compress 逐字节一致。
         // thread_local 使每条循环线程各持一份，天然无跨线程共享；上下文创建失败（OOM）退回不压缩语义。
+        /**
+         * @brief thread_local 的压缩上下文持有者：进程内每条线程一份，随线程退出释放
+         * @details 上面那段开销说明就是本类型存在的理由。上下文创建失败（OOM）时 context 为空，
+         *          调用方据此退回「不压缩」语义，而不是让整条响应失败。
+         */
         struct ReusableZstdContext
         {
             ZSTD_CCtx *const context{::ZSTD_createCCtx()}; ///< 复用的压缩上下文，创建失败为空

@@ -25,7 +25,12 @@ namespace AsynGyanis::Platform
 {
     namespace
     {
-        /// 移交消息的定长头：地址族与类型随载荷一起过去，接收侧据此校验「收到的确实是我等的那类套接字」
+        /**
+         * @brief 移交消息的定长头：地址族与类型随载荷一起过去，接收侧据此校验「收到的确实是我等的那类套接字」
+         * @details 字节流式通道（Windows）与描述符通道（POSIX，走 SCM_RIGHTS）共用同一份头，
+         *          差异只体现在 blobByteCount：Windows 带着 WSAPROTOCOL_INFO 的字节数，POSIX 恒为 0
+         *          且接收侧要求它必须是 0，好把「控制消息丢了」和「头被截断」区分开。
+         */
         struct HandoffHeader
         {
             std::uint16_t family{0};        ///< 地址族（AF_INET / AF_INET6 ...）

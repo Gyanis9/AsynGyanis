@@ -48,6 +48,11 @@ namespace AsynGyanis::Net
             {
                 m_slot = value;
             }
+            /**
+             * @brief 恢复派发前的流号
+             * @details 帧循环退出这一层时把「正在派发」的标记还原，之后到来的
+             *          abandonInboundStream 又能按常规路径当场回收。
+             */
             ~CallbackDispatchGuard()
             {
                 m_slot = m_previous;
@@ -60,7 +65,12 @@ namespace AsynGyanis::Net
             std::int64_t  m_previous;
         };
 
-        /// 帧层的错误类别映射成线上码：布局不合是帧错误，撑破缓冲是过量负载（RFC 9114 §8.1）
+        /**
+         * @brief 帧层的错误类别映射成线上码：布局不合是帧错误，撑破缓冲是过量负载（RFC 9114 §8.1）
+         * @details 两者的区别在于责任归属：帧错误说明编码本身不合规范，过量负载说明对端发得太多。
+         * @param errorKind 帧层判出的错误类别
+         * @return 要写进 CONNECTION_CLOSE 的错误码
+         */
         [[nodiscard]] Http3ErrorCode toHttp3ErrorCode(const Http3FrameErrorKind errorKind) noexcept
         {
             return errorKind == Http3FrameErrorKind::LimitExceeded ? Http3ErrorCode::ExcessiveLoad : Http3ErrorCode::FrameError;

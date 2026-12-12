@@ -29,6 +29,10 @@ namespace AsynGyanis::Base
 
         /**
          * @brief 清理时使用的备份条目：路径与预先读好的时间戳
+         * @details 时间戳在收集阶段就取好，是因为排序比较器不得抛出——
+         *          std::ranges::sort 的比较器抛异常是未定义行为，而 last_write_time 是会失败的系统调用
+         *          （文件恰在收集与排序之间被删就会失败）。失败的那条被人为压到最小时间，
+         *          排在末尾，优先被清理。
          */
         struct BackupEntry
         {

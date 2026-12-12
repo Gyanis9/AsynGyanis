@@ -337,14 +337,25 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 在途名额的 RAII 归还（构造即占用，析构即归还）
+         * @details 名额在 acquireOutboundInFlightSlot 里占到，由本守卫在请求结束（含重定向、提前返回与
+         *          异常路径）时归还，因此整个请求只占一次名额、只有一条归还路径。守卫持有池与端点的
+         *          引用，必须活得比池短：池先被释放会让析构在已销毁的池上调 releaseInFlight。
          */
         class OutboundInFlightGuard
         {
         public:
+            /**
+             * @brief 记下归还所需的池与端点（名额由调用方事先占到，构造本身不再取名额）
+             * @param pool 名额所属的池
+             * @param key 端点
+             */
             OutboundInFlightGuard(HttpOutboundConnectionPool &pool, const HttpOutboundEndpointKey &key) noexcept : m_pool(pool), m_key(key)
             {
             }
 
+            /**
+             * @brief 把名额还给池；请求的所有退出路径都汇聚到这里
+             */
             ~OutboundInFlightGuard()
             {
                 m_pool.releaseInFlight(m_key);
@@ -373,6 +384,11 @@ namespace AsynGyanis::Net
                 m_watchdog->handle().resume();
             }
 
+            /**
+             * @brief 先置取消标记，再销毁看门狗协程帧
+             * @details 顺序不能颠倒：置位后看门狗醒来只会看到「已取消」而不再去碰连接；先销毁帧则
+             *          可能留下一个已排回循环、醒来关已析构连接的帧。
+             */
             ~CancellationGuard()
             {
                 m_isCancelled = true;
@@ -382,7 +398,12 @@ namespace AsynGyanis::Net
             CancellationGuard(const CancellationGuard &)            = delete;
             CancellationGuard &operator=(const CancellationGuard &) = delete;
 
-            /// 这次交换是否真的被取消看门狗掐断
+            /**
+             * @brief 这次交换是否真的被取消看门狗掐断
+             * @details 用来把「调用方取消」与「通路自己故障」分开：两者都会让收发以一个失败收场，
+             *          但诊断文案与是否重试的判断不同。
+             * @return true 连接是被取消看门狗关掉的
+             */
             [[nodiscard]] bool isTriggered() const noexcept
             {
                 return m_isTriggered;

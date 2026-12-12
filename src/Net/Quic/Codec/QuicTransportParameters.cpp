@@ -48,7 +48,13 @@ namespace AsynGyanis::Net
                    identifier == kIdRetrySourceConnectionId;
         }
 
-        /// 整型参数的「标识 + 名字 + 成员 + 合法区间」一张表：11 项各写一遍 switch 分支是 100 行重复
+        /**
+         * @brief 整型参数的「标识 + 名字 + 成员 + 合法区间」一张表：11 项各写一遍 switch 分支是 100 行重复
+         * @details 表同时服务两个方向：序列化时按表逐项写出，解码时按标识查表落到成员并校验区间。
+         *          区间下限不是装饰——`max_udp_payload_size` 小于 1200 与
+         *          `active_connection_id_limit` 小于 2 都是对端违规，必须按
+         *          TRANSPORT_PARAMETER_ERROR 拒掉，而不是夹到边界值上继续。
+         */
         struct IntegerParameterBinding
         {
             std::uint64_t    identifier;
@@ -75,7 +81,11 @@ namespace AsynGyanis::Net
                 {kIdActiveConnectionIdLimit, "active_connection_id_limit", &QuicTransportParameters::activeConnectionIdLimit, 2, kQuicMaximumIntegerValue},
         };
 
-        /// 三个连接标识参数同型（标识 + 名字 + 成员），一并列表
+        /**
+         * @brief 三个连接标识参数同型（标识 + 名字 + 成员），一并列表
+         * @details 连接标识是变长字节串而非整数，语义上也与整型参数无关（可缺省、可为空串），
+         *          因此单独一张表，不复用整型表那一套区间校验。
+         */
         struct ConnectionIdParameterBinding
         {
             std::uint64_t                            identifier;
@@ -143,7 +153,10 @@ namespace AsynGyanis::Net
             {
             }
 
-            /// 是否已经读到末尾
+            /**
+             * @brief 是否已经读到末尾
+             * @return true 游标已走到参数原文的末端
+             */
             [[nodiscard]] bool atEnd() const noexcept
             {
                 return m_offset >= m_bytes.size();

@@ -215,7 +215,10 @@ namespace AsynGyanis::Core
                 return m_candidates;
             }
 
-            /// 所属事件循环
+            /**
+             * @brief 所属事件循环
+             * @return 本场竞赛发起候选与派发回调所用的循环
+             */
             [[nodiscard]] EventLoop &loop() noexcept
             {
                 return m_loop;
@@ -255,6 +258,9 @@ namespace AsynGyanis::Core
 
         /**
          * @brief 等待方协程的等待器：定局前一直挂着
+         * @details 只持账本的引用，本身落在等待方协程帧里，随 await 表达式的生命周期进出；
+         *          等待方全程不必知道是哪一路候选、以什么方式收的口。
+         *          胜者只能取一次：取过之后账本已把胜者交出去，再取会拿到空壳。
          */
         class RaceAwaiter
         {
@@ -267,7 +273,10 @@ namespace AsynGyanis::Core
             {
             }
 
-            /// 没有候选在途时不必挂起（空候选、预算为 0、或全部候选都同步收口了）
+            /**
+             * @brief 没有候选在途时不必挂起（空候选、预算为 0、或全部候选都同步收口了）
+             * @return true 账本已定局，可直接进 await_resume 取结果
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return m_race.isSettled();
