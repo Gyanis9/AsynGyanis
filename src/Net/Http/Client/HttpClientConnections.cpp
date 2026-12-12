@@ -637,7 +637,9 @@ namespace AsynGyanis::Net
                 co_return nullptr;
             }
             // 经代理的明文请求拨的是代理地址，池键仍是目标——连接的身份按用途记，拨号按路由走
-            const auto [dialHost, dialPort] = dialTargetForConnection(key.host, key.port, proxyRoute);
+            // GCC 15 在 -O3 下读不出结构化绑定那个匿名对象的初始值，报 -Wmaybe-uninitialized；
+            // 换成具名 pair 再取 first/second，语义不变：同一个函数、同一组参数、同一处判空
+            const auto dial = dialTargetForConnection(key.host, key.port, proxyRoute);
 
             const std::optional<std::chrono::milliseconds> connectBudget = remainingBudget(startedAt, requestTimeout);
             if (!connectBudget.has_value())
@@ -645,10 +647,10 @@ namespace AsynGyanis::Net
                 failureReason = "本次请求已到时限：还没开始连接（目标 " + key.host + ":" + std::to_string(key.port) + "）";
                 co_return nullptr;
             }
-            auto socket = co_await connectWithDeadline(loop, dialHost, dialPort, *connectBudget, cancelToken, failureReason);
+            auto socket = co_await connectWithDeadline(loop, dial.first, dial.second, *connectBudget, cancelToken, failureReason);
             if (!socket)
             {
-                noteProxyDialFailure(failureReason, dialHost, dialPort, proxyRoute.has_value());
+                noteProxyDialFailure(failureReason, dial.first, dial.second, proxyRoute.has_value());
                 co_return nullptr;
             }
 
@@ -693,17 +695,19 @@ namespace AsynGyanis::Net
             HttpOutboundEndpointKey key{u.host, u.port, true};
 
             // 经代理的 TLS 连接拨的是代理地址，CONNECT 之后的 TLS 与 SNI 仍按目标走（代理只搬字节）
-            const auto [dialHost, dialPort]                              = dialTargetForConnection(u.host, u.port, proxyRoute);
+            // GCC 15 在 -O3 下读不出结构化绑定匿名对象的初始值，报 -Wmaybe-uninitialized；
+            // 取具名 pair 的 first/second，语义不变：同一个函数、同一组参数、同一处判空
+            const auto                                     dial          = dialTargetForConnection(u.host, u.port, proxyRoute);
             const std::optional<std::chrono::milliseconds> connectBudget = remainingBudget(startedAt, requestTimeout);
             if (!connectBudget.has_value())
             {
                 failureReason = "本次请求已到时限：还没开始连接（主机 " + u.host + "）";
                 co_return nullptr;
             }
-            auto socket = co_await connectWithDeadline(loop, dialHost, dialPort, *connectBudget, cancelToken, failureReason);
+            auto socket = co_await connectWithDeadline(loop, dial.first, dial.second, *connectBudget, cancelToken, failureReason);
             if (!socket)
             {
-                noteProxyDialFailure(failureReason, dialHost, dialPort, proxyRoute.has_value());
+                noteProxyDialFailure(failureReason, dial.first, dial.second, proxyRoute.has_value());
                 co_return nullptr;
             }
             Core::AsyncSocket sock = std::move(*socket);
