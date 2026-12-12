@@ -64,6 +64,8 @@ namespace
 {
     /**
      * @brief 一条已解析的响应
+     * @details 只留自检要断言的四件事：状态码、原因短语、按到达顺序的头字段、原始正文字节；
+     *          consumedLength 记这条响应在字节流里占掉多少，供管道里连续解析下一条时切片。
      */
     struct ResponseView
     {
@@ -76,6 +78,9 @@ namespace
 
     /**
      * @brief 一次会话的读取结果
+     * @details 收到的字节与「为什么停下」分开记：bytes 是原始流，stopReason 是归因，
+     *          isClosedByPeer 单列一档，用来把「对端正常收口」与「只是本端等超时」区分开——
+     *          两者在断言里含义完全不同。
      */
     struct SessionRead
     {
@@ -201,7 +206,13 @@ namespace
         return responses;
     }
 
-    /// 第一条响应的状态码；一条都解析不出来时返回 0
+    /**
+     * @brief 取第一条响应的状态码
+     * @details 管道里可能压着多条响应，这里只解到第一条；一条都解不出来时返回 0，
+     *          调用方据此判「响应其实没回来」。
+     * @param reading 一次会话读到的字节与停止原因
+     * @return int 第一条响应的状态码；无响应为 0
+     */
     int firstStatusOf(const SessionRead &reading)
     {
         const auto responses = splitResponses(reading.bytes);
@@ -424,7 +435,11 @@ namespace
                    });
     }
 
-    /// 自检结论：全部在主线程写、主线程读，不涉及跨线程可见性
+    /**
+     * @brief 自检结论：每条用例一条 SessionRead，全部在主线程写、主线程读
+     * @details 不涉及跨线程可见性，所以字段直接放裸值，不需要同步；
+     *          字段名就是用例名，主流程跑完后按名字取用，避免一长串局部变量在用例之间传。
+     */
     struct Observations
     {
         SessionRead root;                    ///< GET /
@@ -509,12 +524,22 @@ namespace
     using socket_handle_t                          = SOCKET;
     constexpr socket_handle_t kInvalidSocketHandle = INVALID_SOCKET;
 
-    /// 让后续 recv 最多等这些毫秒
+    /**
+     * @brief 让后续 recv 最多等这么多毫秒（Win32 分支）
+     * @details 走 SO_RCVTIMEO；超时后 recv 返回错误，读循环据此记 timeout 而不是 eof。
+     * @param socketHandle 已连上的套接字
+     * @param millisecondCount 每次 recv 的最长等待（毫秒）
+     */
     void applyReceiveTimeout(const socket_handle_t socketHandle, const int millisecondCount)
     {
         ::setsockopt(socketHandle, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&millisecondCount), sizeof(millisecondCount));
     }
 
+    /**
+     * @brief 关闭套接字句柄（Win32 分支）
+     * @details Win32 用 closesocket 而不是 close；对无效句柄不设防，调用方负责判。
+     * @param socketHandle 要关闭的套接字
+     */
     void closeSocketHandle(const socket_handle_t socketHandle) noexcept
     {
         ::closesocket(socketHandle);
@@ -523,13 +548,24 @@ namespace
     using socket_handle_t                          = int;
     constexpr socket_handle_t kInvalidSocketHandle = -1;
 
-    /// 让后续 recv 最多等这些毫秒
+    /**
+     * @brief 让后续 recv 最多等这么多毫秒（POSIX 分支）
+     * @details 入参是毫秒、内核要 timeval，这里拆成秒与微秒两段；
+     *          超时后 recv 返回 EAGAIN，读循环据此记 timeout 而不是 eof。
+     * @param socketHandle 已连上的套接字
+     * @param millisecondCount 每次 recv 的最长等待（毫秒）
+     */
     void applyReceiveTimeout(const socket_handle_t socketHandle, const int millisecondCount)
     {
         const timeval timeout{millisecondCount / 1000, static_cast<suseconds_t>((millisecondCount % 1000) * 1000)};
         ::setsockopt(socketHandle, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     }
 
+    /**
+     * @brief 关闭套接字描述符（POSIX 分支）
+     * @details 对无效描述符不设防，调用方负责判；关错号在 POSIX 上会误伤同号描述符。
+     * @param socketHandle 要关闭的描述符
+     */
     void closeSocketHandle(const socket_handle_t socketHandle) noexcept
     {
         ::close(socketHandle);
@@ -621,6 +657,11 @@ namespace
         Session(const Session &)            = delete;
         Session &operator=(const Session &) = delete;
 
+        /**
+         * @brief 关掉仍在手里的套接字
+         * @details 只有连上过（句柄有效）才关：连接失败的会话句柄已被置成无效值，
+         *          直接关会误伤同号描述符。
+         */
         ~Session()
         {
             if (m_socketHandle != kInvalidSocketHandle)
@@ -629,7 +670,10 @@ namespace
             }
         }
 
-        /// 是否连上了
+        /**
+         * @brief 是否连上了
+         * @return bool 句柄有效为 true；发送前一律先看这个
+         */
         [[nodiscard]] bool isConnected() const noexcept
         {
             return m_socketHandle != kInvalidSocketHandle;
@@ -795,6 +839,14 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 跑一遍 HTTP/1.1 服务端示例的自检：起几台服务器，逐条发请求再断言响应
+ * @details 端口从命令行或默认值取，起跑前一次判掉用例数所需的端口余量——跑到一半才发现端口被占，
+ *          前面几台已经起好了，清理会比失败更麻烦。自检全程本机回环，结束后逐个收口。
+ * @param argc 命令行参数个数
+ * @param argv 命令行参数，argv[1] 可给出基准端口
+ * @return int 全部自检通过为 0
+ */
 int main(const int argc, char **argv)
 {
     Samples::setupConsoleLogging();

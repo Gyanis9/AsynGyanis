@@ -97,6 +97,7 @@ namespace
         return logger;
     }
 
+    /// 演示具名 logger 与注册表：取 logger、问级别、遍历名单、注销后立即释放句柄
     void demonstrateRegistry()
     {
         auto &networkLogger = Base::LoggerRegistry::instance().getLogger("sample.net");
@@ -403,6 +404,10 @@ namespace
     }
 } // namespace
 
+    /**
+     * @brief Base 日志子系统示例入口：逐个演示项跑完并汇总自检结果
+     * @return 全部自检通过返回 0，否则返回非零退出码
+     */
 int main()
 {
     Samples::setupConsoleLogging();

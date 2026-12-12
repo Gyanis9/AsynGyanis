@@ -47,7 +47,12 @@ using namespace AsynGyanis;
 
 namespace
 {
-    /// 自检攒下来的观测：全部在循环线程上写，主线程等标记置起后再读
+    /**
+     * @brief 自检攒下来的观测：每项对应一条断言，最后统一汇总成退出码
+     * @details 全部在循环线程上写，主线程等标记置起后再读，因此不需要额外加锁；按「绑定 / 回显 /
+     *          零长报文 / 主动下发 / 统计 / 异常处理 / 模式校验 / 套接字交接 / 停止」分段切片，
+     *          失败时能直接看出是哪一类行为不对。
+     */
     struct Observations
     {
         bool          bindsEphemeralPort{false};               ///< 按地址起监听时端口 0 能问回内核分配的实际端口
@@ -397,6 +402,10 @@ namespace
     }
 } // namespace
 
+    /**
+     * @brief Net UDP 服务端示例入口：跑完自检协程并汇总结果
+     * @return 全部自检通过返回 0，否则返回非零退出码
+     */
 int main()
 {
     Samples::setupConsoleLogging();

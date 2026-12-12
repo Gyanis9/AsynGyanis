@@ -108,6 +108,9 @@ namespace
 
     /**
      * @brief 证书夹具的路径集合
+     * @details 三份材料各有用途：服务端出示的那张 SAN 里写着 IP:127.0.0.1，客户端按 IP 连才不会
+     *          因为「主机名对不上」被拒；foreignCertificateFile 是另一张自签证书，拿它当受信根
+     *          必须认证失败——这条反例才是校验真的生效了的证据，而不是「配了根就过了」
      */
     struct TlsMaterial
     {
@@ -313,6 +316,11 @@ namespace
         Http2LoopbackClient(const Http2LoopbackClient &)            = delete;
         Http2LoopbackClient &operator=(const Http2LoopbackClient &) = delete;
 
+        /**
+         * @brief 关闭连接（析构与显式收口共用）
+         * @details 走 closeNow() 而不是直接释放描述符：closeNow() 会先发 close_notify，
+         *          服务端看到的是正常关闭；少了这一步，对端日志里会是一条半路断掉的告警
+         */
         ~Http2LoopbackClient()
         {
             closeNow();
@@ -350,23 +358,39 @@ namespace
             return client;
         }
 
+        /**
+         * @brief 描述符是否仍然有效
+         * @return bool true 表示 socket 尚未关闭；不代表 TLS 握手已成功
+         */
         [[nodiscard]] bool isSocketConnected() const noexcept
         {
             return Platform::FileDescriptor::isValid(m_descriptor);
         }
 
-        /// 明文连接恒为 true；TLS 连接表示握手是否走完
+        /**
+         * @brief 这条通道是否已经可以承载帧
+         * @return bool 明文连接恒为 true；TLS 连接表示握手是否走完
+         */
         [[nodiscard]] bool isChannelReady() const noexcept
         {
             return isSocketConnected() && (m_ssl == nullptr || m_isHandshakeDone);
         }
 
+        /**
+         * @brief TLS 握手是否走完
+         * @return bool true 表示 SSL 对象已建立且握手成功
+         * @details 与 isChannelReady() 的区别在明文连接：那条路径上本方法恒为 false，
+         *          所以判「能不能发帧」要用 isChannelReady()，不能用本方法
+         */
         [[nodiscard]] bool isHandshakeComplete() const noexcept
         {
             return m_ssl != nullptr && m_isHandshakeDone;
         }
 
-        /// 本端是否成功把协议名登记进 ALPN 扩展（没登记成功时「协商出 h2」这条判定就无从谈起）
+        /**
+         * @brief 本端是否成功把协议名登记进 ALPN 扩展
+         * @return bool true 表示已登记；没登记成功时「协商出 h2」这条判定就无从谈起
+         */
         [[nodiscard]] bool isAlpnListAccepted() const noexcept
         {
             return m_isAlpnListAccepted;
@@ -500,11 +524,19 @@ namespace
             return m_receivedText;
         }
 
+        /**
+         * @brief 是否收到过对端的 SETTINGS 帧
+         * @return bool true 表示解析器已见过 SETTINGS；这是连接确实进入 HTTP/2 的第一枚证据
+         */
         [[nodiscard]] bool sawPeerSettings() const noexcept
         {
             return m_sawPeerSettings;
         }
 
+        /**
+         * @brief 是否收到过对端的 SETTINGS 确认
+         * @return bool true 表示本端发出的 SETTINGS 已被对端确认；握手两侧都齐了才算协商完成
+         */
         [[nodiscard]] bool sawSettingsAcknowledgement() const noexcept
         {
             return m_sawSettingsAcknowledgement;
@@ -521,6 +553,10 @@ namespace
             return found->second;
         }
 
+        /**
+         * @brief 是否收到过 GOAWAY 帧
+         * @return bool true 表示对端已宣告收口；排空场景靠它确认服务端确实按顺序退了场
+         */
         [[nodiscard]] bool sawGoAway() const noexcept
         {
             return m_sawGoAway;
@@ -598,12 +634,20 @@ namespace
             return hasResponseHeaderBlock(streamId) && hasEndStream(streamId);
         }
 
-        /// 通道是否已断（对端关闭，或本地写出/读入判定为不可用）
+        /**
+         * @brief 通道是否已断
+         * @return bool true 表示对端关闭，或本地写出/读入判定为不可用
+         */
         [[nodiscard]] bool isClosedByPeer() const noexcept
         {
             return m_isClosedByPeer;
         }
 
+        /**
+         * @brief 立刻收口：先尽力通知对端，再释放 TLS 与描述符
+         * @details 先 SSL_shutdown 发出 close_notify，让服务端看到的是正常关闭而不是半路断掉；
+         *          忽略它的返回值——对端可能已经走了，这时再等回执只会把析构卡住
+         */
         void closeNow() noexcept
         {
             if (m_ssl != nullptr)
@@ -1129,6 +1173,11 @@ namespace
             m_loopThread = std::thread([this]() { m_loop.run(); });
         }
 
+        /**
+         * @brief 停止循环线程，再收尾服务器
+         * @details 顺序要紧：先让循环线程停手并退出，再 close 服务器——close() 会销毁挂起的协程帧，
+         *          若循环线程还在跑，它可能正踩在那些帧上
+         */
         ~RunningServerHost()
         {
             // 顺序要紧：先让循环线程停手并退出，再收尾服务器（close() 会销毁挂起的协程帧）
@@ -1143,6 +1192,10 @@ namespace
             }
         }
 
+        /**
+         * @brief 服务器对象是否建起来了
+         * @return bool true 表示构造成功；false 时失败原因在 failureReason() 里
+         */
         [[nodiscard]] bool isBuilt() const noexcept
         {
             return m_server != nullptr;
@@ -1158,6 +1211,11 @@ namespace
             return m_failureReason;
         }
 
+        /**
+         * @brief 启动阶段是否抛过异常
+         * @return bool true 表示 start() 抛出过异常（原因见 startFailureReason()）
+         * @details 启动在循环线程上进行，异常跨不过线程边界，只能用这个原子标记传回来
+         */
         [[nodiscard]] bool startThrew() const noexcept
         {
             return m_startThrew.load(std::memory_order_acquire);
@@ -1168,7 +1226,10 @@ namespace
             return m_startFailureReason;
         }
 
-        /// 等到服务器真的进入接受循环
+        /**
+         * @brief 等到服务器真的进入接受循环
+         * @return bool true 表示在 kWaitTimeout 内进入了接受状态
+         */
         [[nodiscard]] bool awaitAcceptingLoop() const
         {
             return Samples::waitUntil([this]() { return m_server != nullptr && m_server->isRunning(); }, kWaitTimeout, std::chrono::milliseconds{5});
@@ -1691,6 +1752,14 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 跑完 TLS/HTTP2 三段示例
+ * @param argc 进程参数个数
+ * @param argv 进程参数：可选的证书材料路径与起始端口
+ * @return int 0 表示全部检查通过；非 0 由 Samples::finishSample 汇总失败项给出
+ * @details 三段依次用 basePort / +1 / +2：证书材料齐才跑 TLS 与 ALPN 两段，明文 h2c 那段
+ *          不依赖证书、任何时候都跑——缺夹具时至少还能验一遍明文路径与优雅收尾
+ */
 int main(const int argc, char **argv)
 {
     Samples::setupConsoleLogging();

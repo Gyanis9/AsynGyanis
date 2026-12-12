@@ -27,7 +27,10 @@ using namespace AsynGyanis;
 
 namespace
 {
-    /// 示例期间收集的结果：只在循环线程上写、主线程等它跑完再读，因此不需要锁
+    /**
+     * @brief 示例期间收集的结果：只在循环线程上写、主线程等它跑完再读，因此不需要锁
+     * @details 十三个布尔各对应示例里跑过的一项：投递、定时器、唤醒、DNS 解析、UDP 与 TCP 往返、聚合写、协程池归属、两次取消与收尾时调度器是否空。主线程等到跑完再逐项断言，示例结束时任何一项没跑通都会当场说出来。
+     */
     struct RuntimeProbe
     {
         bool isLocalPostDelivered{false};
@@ -201,6 +204,12 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief Core 运行时示例的入口：起 IoContext、按端口参数把各条演示串起来跑完
+ * @param argc 命令行参数个数
+ * @param argv 命令行参数；端口缺省取 20
+ * @return 进程退出码，全部演示跑通为 0
+ */
 int main(const int argc, char **argv)
 {
     Samples::setupConsoleLogging();

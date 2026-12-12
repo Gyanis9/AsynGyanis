@@ -73,6 +73,8 @@ namespace
 
     /**
      * @brief 一段编排的观测结果
+     * @details 时间、起了几次、退出时还剩几个、以及是不是「整池都起来就崩」那一档收场；
+     *          字段全是跑完之后一次性填的裸值，读它时编排循环已经结束，不需要同步。
      */
     struct SupervisionOutcome
     {
@@ -166,6 +168,14 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 跑一遍 worker 编排示例：先按子进程模式分流，再跑本进程的各段编排自检
+ * @details 参数必须逐个看而不是只匹配 mode：`--child-crash` 后面没有取值，
+ *          用「index + 1 < argc」当循环条件会漏掉它，子进程于是掉回父进程那条路、继续往下 fork。
+ * @param argc 命令行参数个数
+ * @param argv 命令行参数；--child-hold / --child-crash 表示本次是子进程
+ * @return int 全部自检通过为 0
+ */
 int main(const int argc, char **argv)
 {
     using namespace std::chrono_literals;

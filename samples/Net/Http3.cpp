@@ -49,7 +49,13 @@ using namespace AsynGyanis;
 
 namespace
 {
-    /// 自检攒下来的观测：全部在循环线程上写，主线程等标记置起后再读
+    /**
+     * @brief 自检攒下来的观测：全部在循环线程上写，主线程等标记置起后再读
+     * @details 这些检查都要真的跑一遍服务端循环才能得出结论，而循环跑在另一个线程上、其中无法
+     *          断言，于是先把每项结论落成布尔记在这里，等 g_isRunFinished 置起后由主线程统一取走
+     *          交清单。写侧只有循环线程、读侧只有主线程，中间靠那个原子标记的释放/获取配对，因此
+     *          不需要额外加锁。ephemeralPort 同理：它是后续几轮绑端口的输入，必须跟布尔一起带出来。
+     */
     struct Observations
     {
         bool          rejectsMissingCertificate{false};        ///< 证书文件不存在时 listen() 是否当场抛出
@@ -395,6 +401,16 @@ namespace
     }
 } // namespace
 
+    /**
+     * @brief 示例入口：起一台 QUIC/HTTP3 服务端，逐项自检容错与生命周期，最后交出自检结论
+     * @details 证书与私钥取自仓库里的测试夹具，示例不自己造证书（自签材料由测试目录维护）。服务
+     *          端跑在独立线程上，主线程等观测标记置起再取结果，所以检查项都写进 Observations 而
+     *          不是就地断言。基准端口可由命令行给，后面几台服务器在这个基准上顺延取端口；余量在
+     *          起跑前判掉，避免端口绕回 0 让「绑了哪个端口」失去意义。
+     * @param argc 参数个数，来自运行时
+     * @param argv 参数数组，来自运行时；argv[0] 用来定位夹具目录，argv[1] 可选基准端口
+     * @return 自检清单的结论换算出的进程退出码：任何一项失败都非零
+     */
 int main(const int argc, char **argv)
 {
     Samples::setupConsoleLogging();

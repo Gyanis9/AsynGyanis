@@ -38,6 +38,8 @@ namespace
     /**
      * @brief 一次探针的观测结果
      * @note 只由探针协程写；主线程等到 done 的 release/acquire 之后才读
+     * @details 四条响应用三个并列向量按同一顺序存，索引对应同一次请求；拿不到响应时状态码记 0、正文与
+     *          上游标识留空串，保证三个向量长度一致，断言可以整段比较而不必先查长度是否对齐。
      */
     struct ProbeResults
     {
@@ -136,6 +138,14 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 起两台上游与一台网关，用独立循环上的探针跑一遍轮流转发并逐项打勾
+ * @details 四条循环各管一件事（上游 A/B、网关、探针）：探针若与网关共用循环，就看不清一次慢响应是上游慢
+ *          还是网关循环被挂起的等待占住。探针跑完由主线程读结果，时间上限 30 秒，超时也算不通过。
+ * @param argc 命令行参数个数
+ * @param argv 参数表：第 1 个位置参数是基准端口，需留 3 个连续端口
+ * @return int 示例进程的退出码
+ */
 int main(const int argc, char **argv)
 {
     Samples::setupConsoleLogging();

@@ -59,6 +59,12 @@ namespace
         return false;
     }
 
+    /**
+     * @brief 演示描述符层：哨兵判活、管道写入读回、置非阻塞后空读立刻返回
+     * @details 造一对描述符走一遍最短回路：写进去的字节必须原样读回来。末尾把读端置成非阻塞再
+     *          空读一次——这是本层的核心约定，没数据时立刻返回而不是把调用方挂住。每一步都先判
+     *          前置条件，造不出描述符时直接返回，免得拿 -1 继续跑出与结论无关的失败。
+     */
     void demonstrateDescriptors()
     {
         Samples::checklist().check(!Platform::FileDescriptor::isValid(Platform::FileDescriptor::kInvalid) && Platform::FileDescriptor::isValid(0),
@@ -89,6 +95,13 @@ namespace
         static_cast<void>(Platform::FileDescriptor::close(writeDescriptor));
     }
 
+    /**
+     * @brief 演示跨线程唤醒通道与一次性定时器：通知可读、取走即不可读、到点即可读
+     * @details 两个对象都只验「读端在预期时刻可读/不可读」，所以用本地有界轮询而不是事件循环。
+     *          取走通知后再等 80 毫秒必须仍不可读——否则说明 drain 没真的把计数清掉，唤醒会自激。
+     *          定时器的等待上限放宽到秒级：Windows 上它靠定时器队列桥接，到点时刻由内核决定，
+     *          卡得太死只会测出调度抖动。
+     */
     void demonstrateNotifierAndTimer()
     {
         Platform::EventNotifier notifier;
@@ -110,6 +123,13 @@ namespace
         timer.cancel();
     }
 
+    /**
+     * @brief 演示内存映射：整份文件映射进来、首字节与文件一致、释放后不再持有区段、缺文件如实报错
+     * @details 用一块 4096 字节的定长文件，读的是文件首字节与映射总长度。移动赋一个空对象即解除
+     *          映射（析构同理），这里显式走一遍是为了让「释放后 isValid 转假」也能被看到。最后
+     *          打开一个不存在的文件：本层不许崩，必须交出无效对象并带上错误信息。
+     * @param directory 临时目录，映射文件建在这里
+     */
     void demonstrateMemoryMapping(const std::filesystem::path &directory)
     {
         const auto path = directory / "mapped.bin";
@@ -130,6 +150,13 @@ namespace
         Samples::checklist().check(!missing.isValid() && missing.lastError(), "打开不存在的文件如实报错而不是崩");
     }
 
+    /**
+     * @brief 演示数据报往返：绑内核分配的端口后自发自收，来源地址一并带回
+     * @details 绑端口 0 让内核挑，避免示例与机器上已占用的端口撞车；随后把同一条套接字当收发两
+     *          端，包发给自己再收回来。除了正文一致，还要确认 recvfrom 报回的来源端口就是本端端口：
+     *          只比正文的话，收错来源也看不出来。上限常量顺手比一次，防止它被改成超过数据报理论
+     *          上限的值。
+     */
     void demonstrateDatagramRoundTrip()
     {
         auto socket = Platform::DatagramSocket::bindTo(makeLoopbackAddress(0));
@@ -149,6 +176,15 @@ namespace
         Samples::checklist().check(Platform::DatagramSocket::kMaximumDatagramBytes <= 65535U, "数据报上限常量在合理范围内");
     }
 
+    /**
+     * @brief 演示套接字选项层：支持就设上，不支持就如实返回 false，绝不静默失败
+     * @details 这批选项在两类平台上分三种结局（支持、平台不支持、只对流式套接字有意义），因此逐项
+     *          断言会把平台差异写成失败。本层约定「不支持返回 false」，所以清单只钉两条硬结论：
+     *          SO_REUSEADDR 必须能设上、收发缓冲能设大；其余选项调用一遍只为确认不崩。后半段在
+     *          没有待决连接的套接字上取待决错误、调 accept、做聚合写，验的是「错误路径如实回话」
+     *          而不是成功路径。零拷贝只在 POSIX 侧验：Windows 的 TransmitFile 在非阻塞套接字上
+     *          会停线程，实测不可用。
+     */
     void demonstrateSocketOptions()
     {
         auto socket = Platform::DatagramSocket::bindTo(makeLoopbackAddress(0));
@@ -202,6 +238,13 @@ namespace
         }
     }
 
+    /**
+     * @brief 演示进程起停：快进程按约定退出码结束、长驻进程强制结束才没、起不来的程序两端表现不同
+     * @details 长驻进程先发一次终止请求再强制结束：请求终止是「请它自己收手」，子进程完全可能不
+     *          理，所以这一步不断言；只有 forceTermination 之后才要求 isRunning 转假。最后启动一个
+     *          不存在的程序，两端不同形正是本清单要记录的：Windows 上 CreateProcess 当场失败，拿
+     *          不到句柄；POSIX 上是 fork 成功、exec 才失败，句柄有效而退出码按本层约定是 127。
+     */
     void demonstrateProcess()
     {
 #ifdef _WIN32
@@ -241,6 +284,13 @@ namespace
 #endif
     }
 
+    /**
+     * @brief 演示平台杂项：套接字全局初始化计数、编码往返、时间换算、错误码文本、进程信息与控制台
+     * @details 初始化与收尾各调两次，验的是引用计数配对而不是「调到第二次就崩」。时间换算取 epoch 0，
+     *          结论可以写死成 1970-01-01，不随运行机器的时区漂移；本地时间只验字段齐全，因为时区
+     *          差异下具体值不可断言。环境变量那一组同时验「取得到」与「取不到时返回空、不编值」。
+     *          控制台装配只执行不断言：它没有可查询的出口，留一条恒真断言等于把没测过的东西写成结论。
+     */
     void demonstrateMisc()
     {
         Platform::Socket::initialize();
@@ -274,6 +324,13 @@ namespace
     }
 } // namespace
 
+    /**
+     * @brief 示例入口：建本次运行独占的临时目录，按依赖顺序跑七段演示，最后交出自检结论
+     * @details 临时目录名带上进程号，同一台机器上并发跑两份示例也不会互相清目录。目录先删后建、
+     *          收尾再删一次，是为了让上一轮中途被杀留下的残留不影响这一轮。套接字的全局初始化在
+     *          第一段演示之前完成、之后配对收尾，因此演示函数内部可以放心直接用套接字。
+     * @return 自检清单的结论换算出的进程退出码：任何一项失败都非零
+     */
 int main()
 {
     Samples::setupConsoleLogging();

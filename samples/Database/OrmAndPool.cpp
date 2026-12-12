@@ -62,6 +62,8 @@ namespace
 {
     /**
      * @brief 账户表：整型主键 + 文本 + 浮点 + 可空文本 + 布尔位，覆盖 ORM 的全部标量映射分支
+     * @details 标量映射的每条分支各占一列：SQL NULL 与空串要分得开（note 落成空 optional，
+     *          不是带着空串的 optional），SQLite 的 INTEGER 0/1 要能进 bool；少一列就少一条判据
      */
     struct AccountRow
     {
@@ -74,6 +76,9 @@ namespace
 
     /**
      * @brief 二进制表：两种成员拼法各一列，另加一列可空二进制，用来区分「零长载荷」与「NULL」
+     * @details payload 是 BinaryBytes、rawPayload 是等价的 vector<std::byte>：同一段字节走两条
+     *          写入路径，才能证明映射按实际字节而不是按声明类型分叉；note 是空 optional 的那一档，
+     *          与「长度为零的二进制」是两件事，必须能被分辨出来
      */
     struct DocumentRow
     {
@@ -139,6 +144,11 @@ namespace
 // 必须写在用到 Queryable<T> 的任何代码之前：特化晚于使用点会让编译器按主模板（空列）实例化
 // ========================================================================
 
+/**
+ * @brief AccountRow 的映射：sample accounts 表，五列与结构体字段一一对应
+ * @details 表名走常量 kAccountTableName——它刻意含空格，方言必须把整个标识符引用起来才连得上；
+ *          kPrimaryKey 填 id，ORM 的按主键更新与删除靠它定位目标行
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AccountRow>
 {
@@ -150,6 +160,11 @@ struct AsynGyanis::Database::Queryable::TableSchema<AccountRow>
     static constexpr std::string_view kPrimaryKey = "id";
 };
 
+/**
+ * @brief DocumentRow 的映射：sample documents 表，含两个二进制列与一个可空二进制列
+ * @details 列名用 raw_payload / note 区分两套拼法；表名同样含空格，与账户表一起把
+ *          「标识符整段引用」这条实现反复钉住
+ */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<DocumentRow>
 {
@@ -203,6 +218,11 @@ namespace
             removeWithSidecars();
         }
 
+        /**
+         * @brief 删除库文件及其伴生文件（-wal / -shm）
+         * @details 删在析构里而不在示例收尾处手工删：中途 ASSERT 失败会提前返回，只有析构保证清掉；
+         *          伴生文件也要删，只删主文件会留下 WAL，下次「connect 之前文件不存在」的判据就被污染
+         */
         ~TemporaryDatabaseFile()
         {
             removeWithSidecars();
@@ -211,6 +231,12 @@ namespace
         TemporaryDatabaseFile(const TemporaryDatabaseFile &)            = delete;
         TemporaryDatabaseFile &operator=(const TemporaryDatabaseFile &) = delete;
 
+        /**
+         * @brief 库文件此刻是否存在
+         * @return bool true 表示主库文件已在盘上
+         * @details 用 error_code 版本：文件不存在在这里是正常探测结果而不是错误，
+         *          抛异常版本会让「connect() 之前应当不存在」这条判据变成 catch 分支
+         */
         [[nodiscard]] bool exists() const
         {
             std::error_code ignored;
@@ -393,6 +419,11 @@ namespace
         ScopedCleanup(ScopedCleanup &&)                 = delete;
         ScopedCleanup &operator=(ScopedCleanup &&)      = delete;
 
+        /**
+         * @brief 执行收尾动作，异常一律吞掉只记日志
+         * @details 析构隐式 noexcept，抛出去就是 terminate；示例宁可留一条 LOG_ERROR
+         *          也不要让一次清理失败把整轮演示带走
+         */
         ~ScopedCleanup()
         {
             try
@@ -458,6 +489,12 @@ namespace
     // 1. SQLite 文件库
     // ========================================================================
 
+    /**
+     * @brief 第 1 节：文件型 SQLite 库的建连、超时映射与落盘时序
+     * @param databaseFile 临时库文件守卫，负责清理与路径查询
+     * @details 判据卡在「connect() 之前文件不存在、之后被引擎创建出来」这个前后差上——
+     *          只断言「连上了」的话，把库换成内存库也照样通过
+     */
     void demonstrateSqliteFileDatabase(const TemporaryDatabaseFile &databaseFile)
     {
         const Database::ConnectionConfig configuration = Database::ConnectionConfig::sqliteDefault(databaseFile.utf8Path());
@@ -576,6 +613,11 @@ namespace
     // 2. SQLite 内存库
     // ========================================================================
 
+    /**
+     * @brief 第 2 节：内存库的连接写法、空路径兜底与断开后重开的清零行为
+     * @details 内存库的关键判据是「断开重开就空了」：这条一旦不成立，说明连接没有真正独占它自己的库，
+     *          后续用例的数据会互相串；同时验错误文本是「中文说明 + 引擎原文 + 错误码」三段式
+     */
     void demonstrateSqliteInMemoryDatabase()
     {
         // 头文件约定的内存库写法：sqliteDefault() 的默认路径就是 ":memory:"
@@ -607,6 +649,12 @@ namespace
     // 3. 连接工厂与类型枚举
     // ========================================================================
 
+    /**
+     * @brief 第 3 节：连接工厂与类型枚举
+     * @param databaseFile 临时库文件守卫
+     * @details 工厂只挑驱动、不替调用方建连——交出基类指针时 isConnected() 必须仍为 false；
+     *          随后的读写都经基类指针虚派发，用来证明虚函数真的把 SQL 送到了 SQLite 驱动
+     */
     void demonstrateFactoryAndTypes(const TemporaryDatabaseFile &databaseFile)
     {
         // 工厂只挑驱动、不做连接：交出的基类指针仍要调用方自己 connect()
@@ -655,6 +703,12 @@ namespace
     // 4. SQL 方言层
     // ========================================================================
 
+    /**
+     * @brief 第 4 节：SQL 方言层的差异点
+     * @details 只挑三个会改变语义的差异：标识符引用字符的翻倍转义、事务起始语句、
+     *          以及最大语句参数个数（999）。方言的价值就在这些「同一个写法在两边不一样」的地方，
+     *          所以每条判据都对着两套方言分别求值
+     */
     void demonstrateDialectLayer()
     {
         const Database::SqliteDialect sqliteDialect;
@@ -1277,7 +1331,12 @@ namespace
     // 10. 异步执行链路
     // ========================================================================
 
-    /// 异步探针的观测结果：写在循环线程上，主线程等标记置起后才读
+    /**
+     * @brief 异步探针的观测结果：写在循环线程上，主线程等标记置起后才读
+     * @details 全部字段由协程写、主线程读，交接只靠 isFinished 的 release/acquire，不加锁——
+     *          要验的正是「恢复发生在哪个线程」，加锁会把恢复点挪走；errorText 留给协程内
+     *          没能折成结论的异常，让它不逃出协程
+     */
     struct AsyncProbeResult
     {
         std::int64_t      insertedRows{-1};              ///< insertAsync 回报的影响行数
@@ -1317,6 +1376,12 @@ namespace
         co_return;
     }
 
+    /**
+     * @brief 第 10 节：异步执行链路（异步语句、连接获取与线程恢复点）
+     * @param databaseFile 异步这一段专用的临时库文件守卫
+     * @details 池上限给 2：一条留给工作线程上的异步语句，一条留给主线程的同步读回，
+     *          少一条就会自己把自己等死在池上；判据里带上 resumedThreadId，确认恢复落在了执行器线程
+     */
     void demonstrateAsyncSurface(const TemporaryDatabaseFile &databaseFile)
     {
         Database::PoolConfig poolConfiguration;
@@ -1623,6 +1688,13 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief 依次跑完 Database 子系统的十节示例与两段真机集成
+ * @return int 由 Samples::finishSample 汇总检查清单得出：全过为 0
+ * @details 四份临时库文件各管一段（raw / factory / orm / async），互不污染；真机两段由环境变量
+ *          决定跑还是跳过，跳过原因写进日志。结尾先 reset 池再让文件守卫析构——Windows 上
+ *          打开着的文件删不掉
+ */
 int main()
 {
     Samples::setupConsoleLogging();

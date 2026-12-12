@@ -23,6 +23,11 @@ using namespace AsynGyanis;
 namespace
 {
     /// 证书与私钥路径：默认取仓库里的测试夹具，runner 从仓库根启动，也可用 --cert/--key 覆盖
+    /**
+     * @brief 证书与私钥路径：默认取仓库里的测试夹具，可用 --cert/--key 覆盖
+     * @details runner 一律从仓库根启动，默认值才用相对路径直接命中夹具；--cert/--key 只替换路径字符串，
+     *          能否真的装上由 TlsContext::loadCertificate 的返回值决定，路径写错时示例打印失败而非静默沿用。
+     */
     struct Material
     {
         std::string certificateFile{"tests/Core/fixtures/test_cert.pem"};
@@ -30,6 +35,11 @@ namespace
     };
 
     /// 一次 TLS 往返收集到的结果：只在循环线程上写
+    /**
+     * @brief 一次 TLS 往返收集到的结果：只在循环线程上写，主线程在 doneSignal 之后读
+     * @details 全部字段都是 bool 观测点而不是断言：示例跑完把整个结构打印成清单，由人看哪些项没通过，
+     *          因此这里不做失败即抛，缺一项也不会中断其余检查。
+     */
     struct TlsProbe
     {
         bool isHardenedContextCreated{false};
@@ -194,6 +204,12 @@ namespace
         co_return;
     }
 
+    /**
+     * @brief 走一遍上下文表面的正负路径：装证书、装坏证书、重复装、reload、缺 CA、缺 OCSP
+     * @details 负路径是本函数的重点：路径写错或 OCSP 文件缺失时必须如实返回 false，否则部署方会以为证书已换上。
+     * @param material 证书与私钥路径（命令行可覆盖）
+     * @param probe 观测结果写回这里，调用方只看 bool 不关心失败原因
+     */
     void demonstrateContextSurface(const Material &material, TlsProbe &probe)
     {
         Core::TlsContext context;
@@ -220,6 +236,14 @@ namespace
     }
 } // namespace
 
+/**
+ * @brief TLS 示例入口：解析端口与证书路径，跑一次完整往返并打印检查清单
+ * @details 端口默认 40，单条 TLS 往返在后台协程里跑，主循环 tick 到 doneSignal 才退出；
+ *          双向认证「客户端不出证书被拒」这条负路径留给单测，示例只走私有 CA 的正常往返。
+ * @param argc 命令行参数个数
+ * @param argv 命令行参数：--port / --cert / --key
+ * @return 进程退出码，0 表示清单里没有失败项
+ */
 int main(const int argc, char **argv)
 {
     Samples::setupConsoleLogging();
