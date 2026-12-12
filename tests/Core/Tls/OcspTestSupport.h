@@ -287,7 +287,12 @@ namespace AsynGyanis::TestSupport
             return bytes;
         }
 
-        /// 装订响应在 SSL_CTX 的 ex_data 槽位；首次调用时登记释放器
+        /**
+         * @brief 取装订响应在 SSL_CTX 上的 ex_data 槽位号，首次调用时登记释放器
+         * @return int 槽位号；OpenSSL 分配新槽位失败时返回负值，调用方据此放弃装订
+         * @note 释放器按槽位销毁挂上去的 std::string，因此放进槽位的指针必须是用 new 分配的
+         *       std::string。槽位号在进程内只登记一次（函数内静态量），重复调用拿到同一个槽位。
+         */
         inline int stapledResponseExDataIndex()
         {
             static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr,
@@ -300,6 +305,7 @@ namespace AsynGyanis::TestSupport
          * @details 与 Core::TlsContext 的服务端装订回调同一形状：把 DER 解析成 OCSP_RESPONSE
          *          对象栈再交给 SSL；解析失败按「无响应」处理。
          * @param ssl 当前握手对象
+         * @note 第二个形参是 OpenSSL 回传给回调的上下文指针，本回调不用它，因此没有具名
          * @return int SSL_TLSEXT_ERR_OK 已装订；SSL_TLSEXT_ERR_NOACK 无响应可装订
          */
         inline int stapleOcspResponse(SSL *ssl, void *)

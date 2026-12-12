@@ -31,6 +31,10 @@ namespace AsynGyanis::Net::TestSupport
 {
     /**
      * @brief 记下收到的每一批节的出口替身
+     * @details 只在内存里攒节，不落盘也不发网络：用例要判的是 Tracer 在什么时机、把哪些节、
+     *          按什么出处交出来，所以这里保留每批的原文与出处名，并可按需把第一批停住或改成拒收，
+     *          用来造出「出口里还有一批在途」与「出口已 shutdown 仍收到交付」这类时序条件。
+     *          与真实导出器的差别是：没有重试、没有背压、没有序列化，读到什么就是 Tracer 交来的原物。
      * @note 线程安全：Tracer 的出口线程与调用 flush() 的线程都可能在它上面写，因此全部状态受锁保护
      */
     class CapturingSpanExporter final : public SpanExporter
@@ -137,7 +141,10 @@ namespace AsynGyanis::Net::TestSupport
             return m_batchCount;
         }
 
-        /// @brief shutdown() 是否被叫过
+        /**
+         * @brief shutdown() 是否被叫过
+         * @return true 出口已经收到过 shutdown()
+         */
         [[nodiscard]] bool isShutdown() const
         {
             const std::lock_guard lock(m_stateMutex);

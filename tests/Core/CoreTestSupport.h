@@ -107,6 +107,9 @@ namespace AsynGyanis::Core::TestSupport
     /**
      * @brief 一次异步任务的观测结果
      * @tparam ResultType 任务结果类型
+     * @details value 与 error 至多有一个有值：任务正常结束写 value，抛出则把 exception_ptr 搬进
+     *          error。finished 单独给出来，是因为「时限内没等到」与「等到了但结果为空」必须能分开——
+     *          只看 value 有没有值会把这两种情况混成一个断言失败。
      */
     template<typename ResultType>
     struct CompletedTask
@@ -197,6 +200,11 @@ namespace AsynGyanis::Core::TestSupport
         {
         }
 
+        /**
+         * @brief 析构即停循环并 join 承载线程
+         * @note 必须早于「跑在该循环上的任务与协程帧」析构：循环线程可能正在恢复它们。借用模式下
+         *       本对象只让调用方的事件循环停下，不负责销毁它，因此必须比那个循环晚析构。
+         */
         ~EventLoopThread()
         {
             join();

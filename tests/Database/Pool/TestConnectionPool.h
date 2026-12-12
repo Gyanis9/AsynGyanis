@@ -92,6 +92,10 @@ namespace AsynGyanis::Database::TestPoolSupport
 
     /**
      * @brief 全局连接计数器，用于生成唯一 ID 并追踪创建/销毁总数
+     * @details 连接池的判据大多落在「调了几次」而不是「最后成没成」上：借出前是否真的探活、归还前
+     *          是否复位会话、建连失败是否按次数重试。这些计数与故障开关集中在一处，用例改一个字段
+     *          就能造出对应形状，不必为每种失败再造一个连接类型。计数用原子量，是因为池的清扫与
+     *          借出可能落在不同线程；判据本身仍应只在测试线程上读，它们是读数而不是同步点。
      */
     struct ConnectionCounter
     {
@@ -164,8 +168,13 @@ namespace AsynGyanis::Database::TestPoolSupport
             return m_connectOk;
         }
 
-        /// 借出前探针：计一次数再交回全体开关与本连接状态。计数是这条判据的关键——
-        /// 「池有没有真去探」只能从「探了几次」读出来
+        /**
+         * @brief 借出前的探针：计一次数，再按本连接与全体开关判活
+         * @return true 本连接、本探针与全体存活开关都为真；任一为假即判这一条不可借
+         * @details 与真实驱动的差别：这里不往返网络，只把三个开关与本地状态与在一起，并且每次都
+         *          计数。计数才是这条判据的关键——「池有没有真去探」只能从「探了几次」读出来，
+         *          开关可以让结果永远为真却不被调用。
+         */
         [[nodiscard]] bool probeAlive() noexcept override
         {
             m_counter->probeCount.fetch_add(1);
@@ -196,8 +205,12 @@ namespace AsynGyanis::Database::TestPoolSupport
             return m_healthOk && m_isConnected && m_counter->connectionsHealthy.load();
         }
 
-        /// 归还路径上的会话状态复位：用例据此断言池在两条去向（空闲栈/等待者）之前都调过它；
-        /// sessionResetFails 置位时交回 false，模拟「清理没成功」这条出口（池据此丢弃这条连接）
+        /**
+         * @brief 归还路径上的会话状态复位，计一次数后按失败开关交回结果
+         * @return true 复位成功；sessionResetFails 置位时交回 false，模拟「没清干净」
+         * @details 与真实驱动的差别：这里不真的清服务器端会话，只把计数加一。用例据此断言池在两条
+         *          去向（空闲栈、等待者）之前都调过它，并验证交回 false 时这条连接被丢弃而不是复用。
+         */
         bool resetSessionState() noexcept override
         {
             m_counter->sessionResetCount.fetch_add(1);

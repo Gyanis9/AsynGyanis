@@ -23,7 +23,12 @@
 
 namespace AsynGyanis::Net::TestSupport
 {
-    /// X509 的归还动作
+    /**
+     * @brief 把 X509 交还 OpenSSL 的删除器，供 unique_ptr 作第二模板实参
+     * @details 形参是非 const 的 X509*：X509_free 原地递减引用计数，unique_ptr 的删除器签名
+     *          也就跟着定成非 const 指针。X509_free 接受空指针并当作空操作，因此默认构造的
+     *          句柄可以直接析构，调用方不必额外判空。
+     */
     struct X509Deleter
     {
         void operator()(X509 *certificate) const noexcept;
@@ -31,7 +36,12 @@ namespace AsynGyanis::Net::TestSupport
 
     /// 一张证书的所有权句柄
     using CertificateHandle = std::unique_ptr<X509, X509Deleter>;
-    /// 一份已解开的 PKCS#10 请求：公钥、SAN 里的 DNS 名，以及它自己签得对不对
+    /**
+     * @brief 一份已解开的 PKCS#10 请求：公钥、SAN 里的 DNS 名，以及它自己签得对不对
+     * @details 刻意只留验收要用的三项，不保留整份 DER：用例要判的是「能否从被测实现交出的文本
+     *          还原出这些事实」，再存一份原始编码只会把测试变成一个编解码器。公钥走 SPKI 解码
+     *          这条独立路径，因此验签结论与被测实现自己的序列化代码无关。
+     */
     struct ParsedCertificateRequest
     {
         std::unique_ptr<EVP_PKEY, Net::Detail::EvpKeyDeleter> publicKey;                ///< 请求里带着的公钥（SPKI 那条解码路）
@@ -71,6 +81,9 @@ namespace AsynGyanis::Net::TestSupport
 
     /**
      * @brief 一份测试用的证书颁发机构：一把私钥加一张自签根
+     * @details 做成聚合体而不是带方法的类：用例多数只取其中一件（有的只要根证书当信任锚，
+     *          有的只要私钥去签叶证书），聚合体便于整体塞进 std::optional 搬运。两个成员都用
+     *          unique_ptr 持有，构造中途失败时也能自动把已建出的 OpenSSL 对象还回去。
      */
     struct TestCertificateAuthority
     {

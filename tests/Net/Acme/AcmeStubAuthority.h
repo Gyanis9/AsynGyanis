@@ -57,6 +57,9 @@ namespace AsynGyanis::Net::TestSupport
     public:
         /**
          * @brief 桩的行为开关：每一条都对应一条被测的判据
+         * @details 把机构的可配行为集中成一份值对象而不是散在构造函数实参里：用例只改它关心的那一条，
+         *          其余保持默认，失败时也能一眼看出是哪个开关造出的形状。全部字段都可默认构造，
+         *          默认值本身就是「机构一切正常」这一档，因此绝大多数用例只需 Settings{}。
          */
         struct Settings
         {
@@ -99,6 +102,9 @@ namespace AsynGyanis::Net::TestSupport
 
         /**
          * @brief 一轮事务结束后用例读的证据
+         * @details 记的是「客户端做过什么」而不是桩的状态：验签、取 nonce、取令牌、轮询各计一条，
+         *          用例据此断言客户端走的是正确路径而不是碰巧拿到结果。桩跑在事件循环线程上，
+         *          这里的计数只在该线程写；用例读之前必须等事务收口（runOnLoopAndWait 那一类）。
          */
         struct Evidence
         {
@@ -128,6 +134,10 @@ namespace AsynGyanis::Net::TestSupport
          */
         explicit AcmeStubAuthority(Core::EventLoop &loop, Settings settings);
 
+        /**
+         * @brief 析构桩机构：摘掉挂上来的路由与监听
+         * @note 必须早于承载它的事件循环析构：挂起的连接与定时器都活在循环内部。
+         */
         ~AcmeStubAuthority();
 
         AcmeStubAuthority(const AcmeStubAuthority &) = delete;
@@ -187,7 +197,12 @@ namespace AsynGyanis::Net::TestSupport
         [[nodiscard]] std::string unknownAccountUrl() const;
 
     private:
-        /// 一份已注册的账户
+        /**
+         * @brief 一份已注册的账户
+         * @details 账户的三个字段正是一次请求要查的三件事：按 kid 找到它（url）、用注册时交来的
+         *          公钥重建待验公钥（jwkText）、核对自证串的后半段（thumbprint）。桩只记这几项，
+         *          不存联系人等业务字段——判据里不需要它们。
+         */
         struct Account
         {
             std::string url;        ///< 账户 URL，之后的 kid 就指它
@@ -195,7 +210,12 @@ namespace AsynGyanis::Net::TestSupport
             std::string thumbprint; ///< 该 JWK 的指纹，自证串的后半段
         };
 
-        /// 一条自证挑战
+        /**
+         * @brief 一条自证挑战及其校验进度
+         * @details remainingProcessingPolls 是桩用来「演」机构先回 processing 再回 valid 的计数器：
+         *          每被轮询一次减一，减到零才真去校验。isValidated 与 status 分开，是因为校验可能
+         *          被重复触发——桩要能认出「对着已 valid 的挑战又来一次」这条出口。
+         */
         struct Challenge
         {
             std::string url;                         ///< 挑战 URL
@@ -206,27 +226,42 @@ namespace AsynGyanis::Net::TestSupport
             bool        isValidated{false};          ///< 是否已经取过令牌
         };
 
-        /// 一个域名的授权
+        /**
+         * @brief 一个域名的授权及它当前挂着的挑战
+         * @details 挑战只挂一条：桩按 Settings::offeredChallengeType 只给一种类型，因此授权到挑战是
+         *          一对一，不必再存列表。status 用机构原样的取值（pending/valid/invalid），
+         *          客户端拿到的就是这段文本，桩不替它归一化。
+         */
         struct Authorization
         {
-            std::string url;
-            std::string identifier;
-            std::string status;
-            std::string challengeUrl;
+            std::string url;          ///< 授权 URL
+            std::string identifier;   ///< 该授权覆盖的域名
+            std::string status;       ///< pending / valid / invalid，按机构原样回给客户端
+            std::string challengeUrl; ///< 该授权下唯一那条挑战的 URL
         };
 
-        /// 一张订单
+        /**
+         * @brief 一张订单：各阶段用到的 URL 与当前状态
+         * @details 把 finalize 与 certificate 两个 URL 从一开始就备好：机构是在订单创建时就回这两处地址，
+         *          而不是等 finalize 之后才给，客户端因此可以提前拼请求。certificateUrl 在订单还没
+         *          valid 时也是合法文本，桩靠 status 拦掉不该来的取证书请求。
+         */
         struct Order
         {
-            std::string              url;
-            std::string              accountUrl;
-            std::string              status;
-            std::string              finalizeUrl;
-            std::string              certificateUrl;
-            std::vector<std::string> authorizationUrls;
+            std::string              url;               ///< 订单 URL
+            std::string              accountUrl;        ///< 下单账户的 URL
+            std::string              status;            ///< pending / ready / valid / invalid
+            std::string              finalizeUrl;       ///< 提交 CSR 的地址
+            std::string              certificateUrl;    ///< 取证书的地址
+            std::vector<std::string> authorizationUrls; ///< 这张订单覆盖的各域名授权
         };
 
-        /// 一段解开的 JWS：字段按原样留着，签名要用原文重算，不能解码后再拼
+        /**
+         * @brief 一段解开的 JWS：字段按原样留着，签名要用原文重算，不能解码后再拼
+         * @details signingInput 单独存 "protected.payload" 的 base64 原文，是因为验签必须用这一段
+         *          逐字节一致的输入；把 protected 与 payload 重新编码再拼，只要有一处空白或转义不同
+         *          验签就会失败，而失败的原因与被测行为无关。
+         */
         struct ParsedJws
         {
             std::string protectedText; ///< 解开的 protected 头 JSON
@@ -240,7 +275,11 @@ namespace AsynGyanis::Net::TestSupport
             std::string kid;           ///< 头部 kid（其余请求给）
         };
 
-        /// 一次认证成功之后的结果，供各端点接着用
+        /**
+         * @brief 一次认证成功之后的结果，供各端点接着用
+         * @details 顺手把 Account 与 ParsedJws 整个带出来：端点随后要按 kid 找账户、按 EAB 那一步
+         *          再读签名原文字段，若只回「认证通过」还得回头再查一遍桩的账本。
+         */
         struct AuthenticatedJws
         {
             Account     account;     ///< 签名所属的账户

@@ -255,6 +255,11 @@ namespace AsynGyanis::Net::TestSupport
             }
         }
 
+        /**
+         * @brief 析构时递归删掉本次独占的临时目录
+         * @note 删除走 error_code 重载、错误一律忽略：用例收尾时文件可能仍被映射，清理失败只会
+         *       留下一个残留目录，不能让它把本来就通过的结论翻成失败。
+         */
         ~TemporaryFile()
         {
             std::error_code error;

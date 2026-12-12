@@ -99,7 +99,10 @@ namespace AsynGyanis::Net
         public:
             using HttpServer::HttpServer;
 
-            /// 监听描述符
+            /**
+             * @brief 取监听套接字的描述符
+             * @return int 监听描述符；端口由内核分配，因此只能顺着它反查（见 queryBoundPort）
+             */
             [[nodiscard]] int listenDescriptor() const
             {
                 return m_acceptor.fileDescriptor();
@@ -235,6 +238,10 @@ namespace AsynGyanis::Net
         private:
             /**
              * @brief 全部已记录消息的共享容器（本对象与 Sink 各持一份引用）
+             * @details 拆成独立的共享对象而不是 LogCapture 的成员：Sink 一旦交给根日志器就归它所有，
+             *          可能活到 LogCapture 析构之后，若二者直接指向同一份成员数据，那段内存会先被释放。
+             *          用 shared_ptr 让两边各自续命，谁先走都不会留下悬空引用。
+             * @note 写入在事件循环线程、读取在用例线程，访问 messages 前必须持有 mutex。
              */
             struct Records
             {
@@ -244,6 +251,9 @@ namespace AsynGyanis::Net
 
             /**
              * @brief 把事件消息追加进共享容器的记录型 Sink
+             * @details 只保留正文、不落盘也不做格式化：用例断言的是「某条原因有没有被写下来」，
+             *          因此丢掉级别与时间戳这些与判据无关的字段，读起来少一层筛选。
+             *          与真实 Sink 的差别是 flush() 空实现——内容全在内存里，没有缓冲需要推出去。
              */
             class RecordingSink final : public Base::LogSink
             {
@@ -338,6 +348,10 @@ namespace AsynGyanis::Net
                 Platform::FileDescriptor::setNonBlocking(m_descriptor);
             }
 
+            /**
+             * @brief 析构即关闭连接
+             * @note 不给用例留残余连接：连不上时描述符本就是无效值，closeNow() 对无效值不动作。
+             */
             ~LoopbackClient()
             {
                 closeNow();
@@ -347,6 +361,11 @@ namespace AsynGyanis::Net
 
             LoopbackClient &operator=(const LoopbackClient &) = delete;
 
+            /**
+             * @brief 连接是否已建立
+             * @return true 构造时的 socket/connect 都成功、描述符仍有效；任一步失败后恒为 false
+             * @note 构造不抛异常而是留下无效描述符，用例必须先问这一句再去收发。
+             */
             [[nodiscard]] bool isValid() const noexcept
             {
                 return Platform::FileDescriptor::isValid(m_descriptor);
@@ -509,6 +528,8 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 一条完整响应：头部块与正文分开
+         * @details 两块都按原始字节留着、不在这里解析：用例要断言的是逐字节的形状（分块编码、
+         *          正文有没有被截断），提前归一化成结构体会把待验证的信息吃掉。
          */
         struct ParsedResponse
         {
@@ -687,6 +708,7 @@ namespace AsynGyanis::Net
          * @brief 注册一条「进门即置标记、按住一段时间再回正文」的 POST 路由
          * @details 全局在途正文预算要能在「处理器还在跑」这段时间里看到占用，才有跨请求/跨流的
          *          判定可测；定时等待挂在服务端自己的循环上，因此这期间另一条连接或另一条流照常
+       
          *          能被服务。SlowRouteOptions 那条是 GET 无正文，装不下带正文的请求
          * @param router 目标路由器
          * @param loop 承载定时器的事件循环
@@ -827,6 +849,10 @@ namespace AsynGyanis::Net
         class RunningServerFixture
         {
         public:
+            /**
+             * @brief 先停循环线程、再收尾服务器
+             * @note 顺序不可换：见实现里的注释，循环仍在跑时从测试线程销毁协程帧等于跨线程改动循环内部结构。
+             */
             ~RunningServerFixture()
             {
                 // 顺序要紧：先让循环线程停手并退出，再收尾服务器。挂起的等待器（accept 的事件
@@ -839,7 +865,11 @@ namespace AsynGyanis::Net
             RunningServerFixture(const RunningServerFixture &)            = delete;
             RunningServerFixture &operator=(const RunningServerFixture &) = delete;
 
-            /// 被测服务器本体：观测性用例据此读取统计快照（读取侧全是原子量或加锁接口，跨线程安全）
+            /**
+             * @brief 取被测服务器本体
+             * @return ServerType & 服务器引用，生命周期与本夹具相同
+             * @note 只用于读统计快照这类原子量或加锁接口；要碰会话与套接字走 runOnLoopAndWait()。
+             */
             [[nodiscard]] ServerType &server() noexcept
             {
                 return m_server;
@@ -869,7 +899,10 @@ namespace AsynGyanis::Net
                 return queryBoundPort(m_server.listenDescriptor());
             }
 
-            /// start() 是否以异常收场（用于把这台用例的失败与「配置没生效」区分开）
+            /**
+             * @brief start() 是否以异常收场
+             * @return true 主协程里 start() 抛出过；据此把「配置没生效」与「服务器没起来」分开
+             */
             [[nodiscard]] bool startThrew() const
             {
                 return m_startThrew.load(std::memory_order_acquire);
@@ -979,6 +1012,9 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 跑起一台真实 HttpServer 的夹具（骨架见 RunningServerFixture）
+         * @details 整套配置（限额、慢路由、附加路由、解析器上限、启动前开关）都在构造函数里、
+         *          投递 start() 之前落定：用例要验的是「这个开关生效」，开关若在第一个连接被接受
+         *          之后才设，失败就分不清是开关没实现还是设晚了。因此这里不接受「先起再配」的用法。
          */
         class RunningHttpServerFixture final : public RunningServerFixture<TestHttpServer>
         {
@@ -1035,6 +1071,11 @@ namespace AsynGyanis::Net
                 startServer();
             }
 
+            /**
+             * @brief 先 join 循环线程，再让基类收尾
+             * @note drain 任务是本类的协程帧成员，基类析构体销毁成员时它必须已经停下；否则循环线程
+             *       可能正在恢复它（TSan 报过这一处数据竞争）。
+             */
             ~RunningHttpServerFixture()
             {
                 // drain 任务（协程帧成员）的析构早于基类析构体：先让循环线程停手并 join，

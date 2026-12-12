@@ -89,7 +89,12 @@ namespace AsynGyanis::TestSupport
         ~AllocationFailureGuard() noexcept;
 
     private:
-        /// 私有档：只给 forNextAllocationBetween 用，避免与「第 N 次」那个公开构造撞签名
+        /**
+         * @brief 私有构造档的空标签类型：只给 forNextAllocationBetween 用
+         * @details 尺寸档与序数档对外共用同一个类型，两种口径（第 N 次 vs 命中某个字节区间）若靠
+         *          实参个数或取值去猜，误用无法在编译期拦住；用一个没有成员的标签类型把私有档钉死，
+         *          只有本类的静态成员能构造它。空类型不占存储，也没有运行时代价。
+         */
         struct SizeFilterTag
         {
         };
@@ -138,6 +143,10 @@ namespace AsynGyanis::TestSupport
 
     /**
      * @brief 一次追踪的快照：挂上期间本线程的分配序列
+     * @details 按值交回定长数组而不返回容器，是为了让取样本身不再分配（否则读一次就污染一次读数）。
+     *          记满 kAllocationTraceCapacity 即停，因此 count 等于容量时表示序列被截断，应当读成
+     *          「至少这么多次」；数组里 count 之后的位置是值初始化出来的零值，不是真实记录，
+     *          遍历时必须按 count 截断。
      */
     struct AllocationTraceSnapshot
     {
