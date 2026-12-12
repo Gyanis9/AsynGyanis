@@ -236,6 +236,17 @@ jobs:
           # 镜像侧的 CFG/NX 位在本地 Release 上核（脚本同一条，去掉 --no-binaries）
           python scripts/check-hardening.py --build build/release --no-binaries
 
+      - name: 装与 STL 要求对齐的 clang-tidy
+        shell: bash
+        run: |
+          # runner 自带的 LLVM 20 读不了 VS 18（MSVC 14.52）的 STL：那份 yvals_core.h 静态断言要求
+          # clang 22 以上，于是每个翻译单元都以 STL1000 解析失败，这道门会把整片当成「本仓代码没解析成」。
+          # 只钉 clang-tidy 这一件工具，格式门仍用 pip 装的 23.1.1：两件工具各按各自的版本口径跑
+          choco install llvm --version=23.1.3 --no-progress -y
+          tidyProbe="/c/Program Files/LLVM/bin/clang-tidy.exe"
+          test -x "$tidyProbe" || { echo "装完仍找不到 $tidyProbe"; exit 1; }
+          "$tidyProbe" --version | sed -n '1,4p'
+
       - name: clang-tidy（报告形式，当前不阻塞）
         shell: bash
         run: |

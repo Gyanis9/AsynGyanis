@@ -1309,7 +1309,7 @@ jobs:
       - name: 校验 systemd 单元样例
         run: |
           # 两份样例都是交付件（抄到 /etc/systemd/system 就是真跑的那份），所以要让 systemd 的解析器
-          # 读一遍。.socket 没有 ExecStart，期望是零报告——多一条就是红；.service 在这台机器上没有
+          # 读一遍。.socket 没有 ExecStart，期望是宿主单元之外零报告——多一条就是红；.service 在这台机器上没有
           # /usr/local/bin/ReferenceServer（安装步用的是别的前缀），期望只剩「命令不可执行」那两条。
           # 判据写成「把已知那条滤掉之后必须为空」，而不是「grep 到已知那条就算过」——后者在
           # 解析器一条都不报时也会绿。
@@ -1323,7 +1323,11 @@ jobs:
 
           socket_report=$(systemd-analyze verify asyngyanis.socket 2>&1)
           echo "socket 单元报告：${socket_report:-（空）}"
-          test -z "$socket_report" || { echo "socket 单元有告警或错误"; exit 1; }
+          # verify 会连带校验依赖链上的宿主单元：runner 换过 systemd 版本后 /usr/lib/systemd/system 下
+          # 的单元会报「这个选项已移除」之类的告警，与本仓两份样例无关。只滤掉该目录起头的整行，
+          # 其余仍必须为空——判据仍是「滤掉已知之后为空」，不是「看见已知就算过」
+          socket_unexpected=$(echo "$socket_report" | grep -av "^/usr/lib/systemd/system/" | sed '/^$/d')
+          test -z "$socket_unexpected" || { echo "socket 单元有宿主单元之外的告警或错误：${socket_unexpected}"; exit 1; }
 
           service_report=$(systemd-analyze verify asyngyanis.service 2>&1 || true)
           unexpected=$(echo "$service_report" | grep -av "Command /usr/local/bin/ReferenceServer is not executable" | sed '/^$/d')
@@ -1332,7 +1336,7 @@ jobs:
 
           {
             echo "### systemd 单元样例"
-            echo "两份样例 verify 通过：.socket 零报告；.service 只剩「/usr/local/bin/ReferenceServer 不在本机」这一族预期抱怨"
+            echo "两份样例 verify 通过：.socket 只剩宿主单元的告警；.service 只剩「/usr/local/bin/ReferenceServer 不在本机」这一族预期抱怨"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 安装包与消费者旅程：当前版本线的包从 conan create 装出来，再按仓库外工程消费一次。
