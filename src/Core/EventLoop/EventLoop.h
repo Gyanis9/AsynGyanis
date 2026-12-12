@@ -104,7 +104,6 @@ namespace AsynGyanis::Core
     [[nodiscard]] ASYN_CORE_API std::size_t unregisteredEventLoopCount() noexcept;
 
     class IoWatcher;
-    class IoWatcher;
     /**
      * @brief 每线程一个的事件循环，封装 epoll 事件监控与协程调度
      *
