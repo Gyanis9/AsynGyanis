@@ -30,11 +30,7 @@ namespace AsynGyanis::Net
 
             /**
              * @brief 可复用的 deflate 流（每条线程一份）
-             * @details 每一条压缩响应都 deflateInit2/deflateEnd，会重建约 200KB+ 的压缩器内部状态，
-             *          是与 permessage-deflate 侧同源的固定开销。每条前 deflateReset 复位即可复用，
-             *          产出的 gzip 帧与「每条新建一条流」逐字节一致。
-             *          压缩级别是运行期参数但同一服务器实际恒定，故仅在级别或容器形态对不上时重建流（罕见）；
-             *          出错路径就地 End 并标记关闭，下次重新 init，绝不在可疑状态续用。
+             * @details deflateReset 复用，与 permessage-deflate 同源；级别或容器不符才重建，出错就地 End 并标关闭。
              */
             struct ReusableGzipDeflater
             {
@@ -123,10 +119,7 @@ namespace AsynGyanis::Net
     {
         /**
          * @brief 可复用的 inflate 流（每条线程一份）
-         * @details 与压缩侧同一套复用手法：inflate 流的内部窗口字典有 32 KiB，每条响应都重建就是白付的固定开销。
-         *          inflateReset 把流复位到「刚 init」状态，字典与已分配的空间都留着；复位失败就地
-         *          inflateEnd 并标记关闭，下次重新 init。init 用 15+32 让 zlib 自己识别 gzip/zlib 头，
-         *          裸 deflate（负 windowBits）刻意不放行。
+         * @details inflateReset 复位即可复用 32 KiB 窗口字典；init 用 15+32 让 zlib 自识 gzip/zlib 头，裸 deflate 不放行。
          */
         struct ReusableInflater
         {
