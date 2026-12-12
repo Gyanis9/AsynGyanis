@@ -9,11 +9,25 @@ namespace AsynGyanis::Net
 {
     namespace
     {
+        /**
+         * @brief 判断一个字符是不是 ASCII 数字
+         * @details 只认 '0'~'9' 这几个字节，不看 locale：代理地址里的端口与数字分段要的是严格的
+         *          字面匹配，按 locale 放开判定会把别的字符也当成数字收进来。
+         * @param character 待判定的字符
+         * @return true 表示字符落在 '0'~'9' 之内
+         */
         bool isAsciiDigit(const char character) noexcept
         {
             return character >= '0' && character <= '9';
         }
 
+        /**
+         * @brief 只把 ASCII 大写字母降为小写，其余字节原样返回
+         * @details 代理这一路的大小写不敏感比较（scheme、环境变量名、主机名）都走它；不用
+         *          std::tolower 是因为后者按当前 locale 行事，也不保证 0x80 以上的字节不被改动。
+         * @param character 待转换的字符
+         * @return 大写 ASCII 字母对应的小写；其它字符原样返回
+         */
         char toAsciiLower(const char character) noexcept
         {
             return (character >= 'A' && character <= 'Z') ? static_cast<char>(character - 'A' + 'a') : character;
@@ -55,6 +69,13 @@ namespace AsynGyanis::Net
             return text.substr(first, last - first + 1);
         }
 
+        /**
+         * @brief 把一位十六进制字符换算成 0~15 的数值
+         * @details 供 percentDecode 解析 %XX 用。返回 -1 表示这一位不是合法的十六进制字符，
+         *          调用方据此把整串判为非法转义直接拒绝，而不是按原文静默放行。
+         * @param character 待换算的字符
+         * @return 0~15 的数值；不是十六进制字符时返回 -1
+         */
         int hexValue(const char character) noexcept
         {
             if (character >= '0' && character <= '9')

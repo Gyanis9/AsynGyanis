@@ -26,7 +26,10 @@ namespace AsynGyanis::Net
         class WriteInFlightScope
         {
         public:
-            /// 进入作用域即置位：构造点紧贴那次 co_await，不留无人看管的窗口
+            /**
+             * @brief 进入作用域即置位：构造点紧贴那次 co_await，不留无人看管的窗口
+             * @param isWriteInFlightFlag 被守护的 peer 标记：构造置 true，析构（含异常展开）复位 false
+             */
             explicit WriteInFlightScope(bool &isWriteInFlightFlag) noexcept : m_flag(isWriteInFlightFlag)
             {
                 m_flag = true;

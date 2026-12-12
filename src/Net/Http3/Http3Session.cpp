@@ -45,7 +45,11 @@ namespace AsynGyanis::Net
         /// 头段总时限收口的告警放行间隔：对端能同时开多条流撞到同一个截止点，逐条一条 WARN 就是日志放大面
         constexpr std::chrono::seconds kHeaderSectionTimeoutLogWindow{10};
 
-        /// 响应自动带上本次请求的 request-id：口径与 h1/h2 一致，调用方显式设过就不覆盖
+        /**
+         * @brief 响应自动带上本次请求的 request-id：口径与 h1/h2 一致，调用方显式设过就不覆盖
+         * @param request 本次请求，从中取 requestId()
+         * @param response 待发出的响应；缺 request-id 头时补写 kRequestIdHeaderName
+         */
         void noteRequestIdOnResponse(const HttpRequest &request, HttpResponse &response)
         {
             if (!request.requestId().empty() && !response.hasHeader(kRequestIdHeaderName))

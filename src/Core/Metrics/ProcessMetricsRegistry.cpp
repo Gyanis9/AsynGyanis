@@ -12,7 +12,12 @@ namespace AsynGyanis::Core
 {
     namespace
     {
-        /// 一条登记的内部形状；把手交出的是 (name, sequence) 这对坐标
+        /**
+         * @brief 一条登记的内部形状
+         * @details 交出去的不是 Entry 本身，而是 (name, sequence) 这对坐标：同名指标可以同时登记多份
+         *          （多台同类对象各占一条），只按名字注销会顺手删掉别人的那条；sequence 由注册表单调
+         *          分配，与 name 联合才唯一确定一条，销与移动赋值都按这对坐标精确删除。
+         */
         struct Entry
         {
             std::string           name;
@@ -36,6 +41,13 @@ namespace AsynGyanis::Core
             std::uint64_t      nextSequence{1};
         };
 
+        /**
+         * @brief 取注册表的内部状态（函数级静态单例）
+         * @details 指针只在首次调用时 new 一次，之后恒定；C++11 起局部静态的初始化是线程安全的，
+         *          并发首调也只会构造一个。刻意不析构：把手的注销可能发生在静态存储期对象的析构里，
+         *          那时销毁注册表就等于在死对象上注销。
+         * @return 进程生命期内始终有效的状态引用
+         */
         RegistryState &state()
         {
             static RegistryState *instance = new RegistryState();

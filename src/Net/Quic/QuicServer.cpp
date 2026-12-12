@@ -47,7 +47,11 @@ namespace AsynGyanis::Net
         /// 必须丢弃）。与核心侧补足客户端 Initial 用的那个数同值，两处各管一个方向
         constexpr std::size_t kQuicMinimumInitialDatagramByteLength = 1200;
 
-        /// @brief 将收包协程排回所属循环，截断连续同步完成的调用栈
+        /**
+         * @brief 将收包协程排回所属循环，截断连续同步完成的调用栈
+         * @details 收包循环在「本批还有报文」时会连续同步完成；不强制让出一轮，越多的突发报文就压出
+         *          越深的同步调用栈，栈深等于交给对端控制。代价只是每批多一次调度往返。
+         */
         struct ReceiveBatchYield
         {
             Core::Scheduler &m_scheduler; ///< 所属循环的调度器
@@ -138,6 +142,11 @@ namespace AsynGyanis::Net
          * @brief ALPN 选择回调：只接受 HTTP/3
          * @details 协商不出 h3 就按致命告警终止握手——放行别的协议会让后续按 h3 解析的字节流对不上，
          *          不如在握手期就明确拒绝。
+         * @param out 出参：选中协议在线格式列表里的起始位置，由 SSL_select_next_proto 写入
+         * @param outLength 出参：选中协议名的字节数，不含前面那一字节的长度字段
+         * @param clientList 对端发来的线格式协议列表，由 OpenSSL 传入
+         * @param clientListLength clientList 的字节数，同样由 OpenSSL 传入
+         * @return 协商成功返回 SSL_TLSEXT_ERR_OK；匹配不上返回 SSL_TLSEXT_ERR_ALERT_FATAL，握手就此终止
          * @note 递给 SSL_select_next_proto 的服务端列表必须是线格式（首字节是长度、后面是协议名），
          *       只给裸 "h3" 一个字节串它永远匹配不上——握手会停在 ALPN 这一步
          */

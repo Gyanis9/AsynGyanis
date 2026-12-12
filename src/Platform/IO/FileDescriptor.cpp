@@ -50,6 +50,10 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief 建 socket 的唯一入口：注入命中时置好错误码并交回无效句柄
+         * @param domain 协议族（AF_INET、AF_INET6 等），原样交给 ::socket
+         * @param type 套接字类型（SOCK_STREAM、SOCK_DGRAM 等），原样交给 ::socket
+         * @param protocol 具体协议号，0 表示按 domain 与 type 取默认
+         * @note 与 accept 共用同一份注入计数：两条路径都真的会消耗一个句柄
          */
         SOCKET createSocketHandle(const int domain, const int type, const int protocol) noexcept
         {
@@ -64,6 +68,9 @@ namespace AsynGyanis::Platform
 
         /**
          * @brief accept 的唯一入口：与 socket 共用同一份注入计数（接收连接同样消耗一个句柄）
+         * @param listener 已建好且处于监听态的套接字，原样交给 ::accept
+         * @param address 接收对端地址的输出缓冲；可为 nullptr，表示不关心对端地址
+         * @param addressLength 入参是 address 缓冲的字节数，出参是实际写入的字节数；address 为 nullptr 时应同为 nullptr
          */
         SOCKET acceptHandle(const SOCKET listener, sockaddr *address, int *addressLength) noexcept
         {
