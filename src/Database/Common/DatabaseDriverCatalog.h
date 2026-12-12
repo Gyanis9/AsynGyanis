@@ -29,6 +29,13 @@ namespace AsynGyanis::Database
 {
     /**
      * @brief 一个驱动的静态知识与构造入口
+     *
+     * @details 用函数指针而不是虚基类工厂：目录要能被静态初始化、能 constexpr 式地摆成一张表，
+     *          而虚基类工厂得靠动态分配与注册时机来填，启动顺序一乱就查不出来源。函数指针没有
+     *          对象状态，也就不存在「谁先构造」的问题。
+     * @note 两个工厂都由调用方决定成败：createConnection 必须非空（每项都至少能建连接），
+     *       createDialect 允许 nullptr，表示该引擎不参与 SQL 查询树翻译——那是能力缺失，
+     *       不是配置错误，故不用 optional 包一层。
      */
     struct DatabaseDriverEntry
     {

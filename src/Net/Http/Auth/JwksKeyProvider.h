@@ -50,6 +50,13 @@ namespace AsynGyanis::Net
 
     /**
      * @brief JWKS 供给器的取值
+     *
+     * @details 几项时间值的分工不同：refreshInterval 是常态轮换的节奏，refreshRequestSlice 是等待
+     *          期间的醒来粒度（未知 kid 触发的提前刷新以它为上限，所以它直接决定「新密钥多久能被认出」），
+     *          maximumKeySetAge 是兜底——后台拉取连续失败时，超过这个年龄的键集宁可让 verify() 拒，
+     *          也不继续拿可能已被吊销的公钥验签。三者都为 0 的语义各不相同，不能当同一个旋钮调。
+     * @note 全部字段在构造供给器时一次性校验（refreshInterval / requestTimeout / refreshRequestSlice
+     *       必须为正，maximumKeySetAge 不得为负），非正值会让轮换忙等或让超时立即触发。
      */
     struct JwksKeyProviderOptions
     {
@@ -121,7 +128,15 @@ namespace AsynGyanis::Net
         /// 冻结的键集：kid → 公钥（不可变；刷新成功时整份原子换入）
         using KeySet = std::unordered_map<std::string, std::shared_ptr<EVP_PKEY>>;
 
-        /// 键集与它成功拉取的时刻：verify 据此判陈旧，读侧仍只做一次原子读
+        /**
+         * @brief 键集与它成功拉取的时刻：verify 据此判陈旧，读侧仍只做一次原子读
+         *
+         * @details 两样必须成对换入：分成两个原子量的话，读侧可能拿到「新键集 + 旧时刻」，
+         *          maximumKeySetAge 的判定就会误报；装进一个 shared_ptr 里换，
+         *          一次原子操作就同时更新了内容与时刻。
+         * @note keys 是 const 的整份快照：刷新成功时整份换入而不是逐条改，正在验签的调用方
+         *       手里那份不会被中途改写，也不需要加锁。
+         */
         struct KeySnapshot
         {
             std::shared_ptr<const KeySet>         keys;

@@ -58,6 +58,10 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 服务端配置
+         *
+         * @details 按值收进构造函数并从此不再读调用方那份：配置里的处理器是 std::function，
+         *          留一份引用等于让调用方的对象寿命变成隐式前置条件，属于查不出来的那类错。
+         * @note 两项都有缺省，但都不能事后改——缓冲在 listen() 里一次分配，处理器在建监听时被读走。
          */
         struct Configuration
         {
@@ -114,6 +118,14 @@ namespace AsynGyanis::Net
          */
         UdpServer(Core::EventLoop &eventLoop, Configuration configuration, Platform::DatagramSocket adoptedBoundSocket);
 
+        /**
+         * @brief 析构：注销事件循环里的读等待与写者注册，不主动收套接字
+         *
+         * @details 套接字可能不归本对象处置（接手构造那份归交出来的一方），而注册对象只归
+         *          所属事件循环销毁，所以这里只把「本对象在循环里挂过的东西」退掉。
+         * @warning 调用方须先 stop() 再销毁：读等待还在挂起时销毁对象，那些挂起的回调会拿到
+         *          已失效的 this。析构可能发生在非循环线程，故它不做需要 loop 线程前提的收尾。
+         */
         ~UdpServer();
 
         UdpServer(const UdpServer &) = delete;
@@ -177,7 +189,12 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] std::uint16_t listeningPort() const noexcept;
 
-        /// 运行计数快照
+        /**
+         * @brief 运行计数快照
+         * @details 各项本体是原子量，故可从任意线程调用；读到的是「取这一份的这一刻」的近似值，
+         *          几项之间不保证属于同一瞬间，只用于诊断与上报，不要拿它做流控判定
+         * @return Stats 计数的一份拷贝；未启动或已停止时计数值保持最后的状态
+         */
         [[nodiscard]] Stats stats() const noexcept;
 
     protected:

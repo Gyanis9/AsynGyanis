@@ -173,25 +173,43 @@ namespace AsynGyanis::Net
             m_maxAgeSeconds = seconds;
         }
 
-        /// Secure 属性是否已设
+        /**
+         * @brief Secure 属性是否已设
+         * @details 只是记录本条 Cookie 的声明，本类不判断承载连接是否加密；渲染器按声明原样写进 Set-Cookie
+         * @return true 已声明 Secure（浏览器据此只在加密连接上回送）
+         */
         [[nodiscard]] bool isSecure() const noexcept
         {
             return m_isSecure;
         }
 
-        /// 设 Secure 属性（只在加密连接上回送）
+        /**
+         * @brief 设 Secure 属性（只在加密连接上回送）
+         * @param isSecure true 声明 Secure，false 清除声明；缺省 true，与「要开就开」的调用意图一致
+         * @details 只改声明，本类不判断承载连接是否加密。与 `SameSite=None` 搭配时必须一起设，
+         *          否则浏览器按 RFC 6265bis §4.1.2.1 整条丢弃
+         */
         void setSecure(bool isSecure = true) noexcept
         {
             m_isSecure = isSecure;
         }
 
-        /// HttpOnly 属性是否已设（脚本读不到）
+        /**
+         * @brief HttpOnly 属性是否已设（脚本读不到）
+         * @details 本类不解释该声明，只把它原样带进 Set-Cookie；浏览器据此让 document.cookie 读不到本条，
+         *          是防 XSS 窃取会话凭据的最低成本手段
+         * @return true 已声明 HttpOnly
+         */
         [[nodiscard]] bool isHttpOnly() const noexcept
         {
             return m_isHttpOnly;
         }
 
-        /// 设 HttpOnly 属性
+        /**
+         * @brief 设 HttpOnly 属性
+         * @param isHttpOnly true 声明 HttpOnly，false 清除声明；缺省 true——需要脚本读取的 Cookie 是少数
+         * @details 只影响渲染；解析侧不区分该属性，带不带它都解析出同样的对象
+         */
         void setHttpOnly(bool isHttpOnly = true) noexcept
         {
             m_isHttpOnly = isHttpOnly;

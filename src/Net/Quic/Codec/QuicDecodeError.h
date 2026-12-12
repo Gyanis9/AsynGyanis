@@ -34,6 +34,13 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次解码失败的完整说明
+     *
+     * @details kind 给机器看，message 给人看，与 QPACK 侧同构：上层按 kind 决定处置方式，
+     *          message 里带实际取值与 RFC 章节，供排查时直接对上规范条文。三类失败的上线后果
+     *          刻意不同——Truncated 与 AuthenticationFailed 只丢包（后者按 RFC 9001 §4.1.4 还要
+     *          静默丢），Malformed 才可能被上层回 PROTOCOL_VIOLATION。
+     * @note 默认类别是 Malformed：裸构造表示「字节本身不成立」，不会把「只是没读全」错报成
+     *       对端违规——那会让一次正常的分片到达被当成协议错误处理。
      */
     struct ASYN_NET_API QuicDecodeError
     {

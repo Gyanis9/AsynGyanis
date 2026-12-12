@@ -480,7 +480,15 @@ namespace AsynGyanis::Database
          */
         static constexpr std::size_t kMaximumCachedStatements = 64;
 
-        /// 缓存里的一条游标连同它的使用记号
+        /**
+         * @brief 缓存里的一条游标连同它的使用记号
+         *
+         * @details 存裸游标而不存智能指针：游标的所有权本来就归这张表，统一由表在析构或逐出时
+         *          finalize，中途多一层所有权只会带来「谁该 finalize」的分歧。lastUseStamp 单调递增，
+         *          到 kMaximumCachedStatements 上限时逐出最小的那一条，热语句因此不会被一次性语句挤掉。
+         * @note 放进缓存的前提是游标已处于 reset 态：跑了一半的查询游标随结果集走、由结果集
+         *       finalize，混进这张表会被下一位当成空闲复用，读出错乱的行。
+         */
         struct CachedStatement
         {
             sqlite3_stmt *statement{nullptr}; ///< 已编译且处于 reset 态的游标，所有权在表

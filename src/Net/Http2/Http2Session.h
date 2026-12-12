@@ -351,7 +351,12 @@ namespace AsynGyanis::Net
             {
             }
 
-            /// 已收尾、已断开、或缓冲里还有没交付的字节时不必挂起：调用方回头就能拿到结论
+            /**
+             * @brief 已收尾、已断开、或缓冲里还有没交付的字节时不必挂起：调用方回头就能拿到结论
+             * @details 三种「不必等」的情形都归结为「立刻回头就有东西可读或可收场」，所以不挂起；
+             *          挂起后新字节到达只置标记，由循环安全点的 wakeStreamingRequestWaiters() 唤醒
+             * @return true 不必挂起，直接进 await_resume()；false 需要 await_suspend() 登记等待者
+             */
             [[nodiscard]] bool await_ready() const noexcept
             {
                 return m_pending == nullptr || m_pending->streamBody.isComplete() || m_pending->streamBody.isBroken() || m_pending->streamBody.pendingByteCount() != 0;
@@ -363,6 +368,14 @@ namespace AsynGyanis::Net
                 m_pending->bodyWaiter = waiter;
             }
 
+            /**
+             * @brief 恢复后不产出任何值：正文是否就绪、是否已成错，调用方回去查流自身的状态
+             *
+             * @details 空体是有意的——等待器只负责「什么时候醒」，不负责搬运结果。把结果从等待器里
+             *          交出去，就等于把流的权威状态复制一份到协程帧里，两边可能不一致；
+             *          唤醒后回查 streamBody 永远只有一份真值。
+             * @note 静态且不读 this：协程恢复时不再需要等待器的任何字段。
+             */
             static void await_resume() noexcept
             {
             }

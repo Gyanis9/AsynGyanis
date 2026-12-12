@@ -154,6 +154,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief HTTP/2 帧头（RFC 9113 §4.1）
+     *
+     * @details 线上恒为 9 字节定长、大端序，承载可变长的负载。payloadLength 只是线上声明值，不含这
+     *          9 字节本身；它和实际到达的字节数是否一致，由解码器在负载收齐时判定，本结构体不校验。
+     * @note 帧头是判定一切后续语义的前提，解码器收齐 9 字节即校验（长度、R 位、类型合法性），
+     *       不等到负载到齐，好让违规连接尽早断开。
      */
     struct ASYN_NET_API Http2FrameHeader
     {
@@ -264,6 +269,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief SETTINGS 的一个参数（RFC 9113 §6.5.1）
+     *
+     * @details 负载就是这种 6 字节（16 位标识 + 32 位取值）的重复，长度不是 6 的整数倍即
+     *          FRAME_SIZE_ERROR。这里刻意保留 identifier 的原始 16 位取值而不在结构体上做枚举约束：
+     *          规范要求未知标识被忽略而非判错，留着原值上层才能据实判断该不该处理。
+     * @note 同名参数重复出现时后者覆盖前者（§6.5.2）；结构体本身去重，交给上层按序覆盖。
      */
     struct ASYN_NET_API Http2Setting
     {
@@ -289,6 +299,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief SETTINGS 帧负载（RFC 9113 §6.5）
+     *
+     * @details 用 isAcknowledgement 而不是把「空参数」当 ACK 的标志：ACK 帧按 §6.5 负载必须为空，
+     *          但空负载的 SETTINGS 本身也是合法的「什么都不改」，两种情形只能靠标志区分，不能靠长度。
+     * @note parameters 按到达顺序保存，解析侧不做排序也不合并；取哪个值生效由会话层按「后到覆盖」决定。
      */
     struct ASYN_NET_API Http2SettingsPayload
     {
@@ -298,6 +312,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief PING 帧负载（RFC 9113 §6.7）
+     *
+     * @details 负载恒为 8 字节，长度不符即 FRAME_SIZE_ERROR——这里不留「短一点也收」的余地，
+     *          因为 PING 的整个用途就是拿这 8 字节做回声比对，短了就无法比对。
+     * @note 回送 ACK 时 opaqueData 必须逐字节照抄；篡改它等于让对端的往返时延测量永远对不上号。
      */
     struct ASYN_NET_API Http2PingPayload
     {
@@ -307,6 +325,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief GOAWAY 帧负载（RFC 9113 §6.8）
+     *
+     * @details 前 8 字节是固定字段（31 位最后流号 + 32 位错误码），余下全部归 debugData。
+     *          debugData 不参与任何协议判定，纯粹给人看，所以不设长度上限、也不校验内容。
+     * @note lastStreamId 是「可能已处理」的上界而非「已处理完」的准确值：并发流正在跑时对端无从得知
+     *       哪些真正落过地，调用方不能据此认为小于等于它的流都已成功。
      */
     struct ASYN_NET_API Http2GoAwayPayload
     {
@@ -317,6 +340,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief RST_STREAM 帧负载（RFC 9113 §6.4）
+     *
+     * @details 只有 4 字节错误码，长度不符即 FRAME_SIZE_ERROR；流号必须非 0——0 是连接级，
+     *          在连接上发 RST_STREAM 属 PROTOCOL_ERROR。
+     * @note 错误码只是给对端的建议理由，本地资源该释放的照样释放，不因错误码不同而延后。
      */
     struct ASYN_NET_API Http2RstStreamPayload
     {
@@ -325,6 +352,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief WINDOW_UPDATE 帧负载（RFC 9113 §6.9）
+     *
+     * @details 只有 31 位增量，R 位保留必须为 0，增量取值必须非 0：0 增量没有任何意义，规范把它
+     *         单列为违规，本端据此判 PROTOCOL_ERROR（流级回 RST_STREAM，连接级回 GOAWAY）。
+     * @note 增量是按「加」累积的，本端负责保证累加后不越过 2^31-1；溢出属 FLOW_CONTROL_ERROR，
+     *       不在本结构体处理。
      */
     struct ASYN_NET_API Http2WindowUpdatePayload
     {
@@ -333,6 +365,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief DATA 帧负载（RFC 9113 §6.1）
+     *
+     * @details data 是剥掉 padding 之后的净负载：padding 的长度字段与填充字节由帧层统一剥离，
+     *          因为只有帧层同时拿得到标志位与整段原始负载，上层再算一遍偏移只会重复出错。
+     * @note 空 data 合法（纯 END_STREAM 的收尾帧）；而接收侧校验 padding 时把「填充长度 >= 负载长度」
+     *       判为 PROTOCOL_ERROR，因为那已无字节可放数据。
      */
     struct ASYN_NET_API Http2DataPayload
     {
@@ -342,6 +379,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief HEADERS 帧负载（RFC 9113 §6.2）
+     *
+     * @details headerBlockFragment 是本帧切出的片段而非完整头块：头块可以跨 HEADERS 与若干
+     *          CONTINUATION，拼接与 HPACK 解码都留给会话层，本层只管把帧级字段剥干净。
+     * @note hasPriority 为 false 时 priority 的内容无意义（默认构造值），调用方必须先看标志再取值；
+     *       带 PRIORITY 位时那 5 字节优先级字段由帧层剥离，片段里已经不包含它。
      */
     struct ASYN_NET_API Http2HeadersPayload
     {
@@ -354,6 +396,12 @@ namespace AsynGyanis::Net
 
     /**
      * @brief CONTINUATION 帧负载（RFC 9113 §6.10）
+     *
+     * @details 与 DATA/HEADERS 不同，CONTINUATION 规范上不带 padding，也不带优先级字段，
+     *          所以本层不做任何剥离，headerBlockFragment 就是线上负载原文。
+     * @note 承接关系是协议强制的：它必须紧跟在同一条流上未置 END_HEADERS 的 HEADERS 或
+     *       CONTINUATION 之后，且流号必须与之一致，插进别的帧即 PROTOCOL_ERROR。这个跨帧约束
+     *       本层无法判断，由会话层守。
      */
     struct ASYN_NET_API Http2ContinuationPayload
     {
@@ -569,6 +617,13 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 帧解码器的接收上限（本端策略，随 SETTINGS 一并通告给对端）
+     *
+     * @details 两个上限的性质不同：maximumFrameSizeByteCount 是协议字段，除了解码器自己用，还要
+     *          作为 SETTINGS_MAX_FRAME_SIZE 通告出去，所以构造时就校验区间，越界直接抛
+     *          Base::InvalidArgumentException，而不是等到解析时才失败。
+     *          maximumTotalConsumedByteCount 是本端私有兜底，默认 0 不限，触发时按 LimitExceeded
+     *          记录失败并停止继续读取。
+     * @note 上限调小不会让已缓冲的数据失效；调大则要重新通告 SETTINGS，否则对端仍按旧值发帧。
      */
     struct ASYN_NET_API Http2FrameLimits
     {

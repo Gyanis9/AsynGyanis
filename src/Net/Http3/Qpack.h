@@ -80,6 +80,12 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一次 QPACK 失败的完整说明
+     *
+     * @details kind 给机器看，message 给人看，两者刻意分开：上层按 kind 选线上错误码
+     *          （toHttp3ErrorCode()），文案改了也不会影响协议行为；而排查问题时真正能救命的
+     *          是 message 里那些坐标（哪条指令、第几个字段行）与 RFC 章节号，故不节省字数。
+     * @note 默认类别是 InvalidLocalState：裸构造的失败对象表示「本端用法错」，而不是「对端发错了」，
+     *       这个缺省让漏填类别的路径不会把本端问题错报成对端违规。
      */
     struct ASYN_NET_API QpackError
     {
@@ -105,6 +111,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一条字段行（RFC 9204 §1.1 的 field line）
+     *
+     * @details 名字与值都按字节原样存取，本层不做大小写归一、不拦 NUL、不校验 HTTP 语义：
+     *          QPACK 只负责把字节搬进搬出动态表，字段合法性由 HTTP/3 层判定。
+     * @note 同一名字可以重复出现（多个 Cookie 即此形），本结构体不合并；顺序即线上顺序。
      */
     struct ASYN_NET_API QpackHeaderField
     {
@@ -337,6 +347,13 @@ namespace AsynGyanis::Net
     private:
         /**
          * @brief 一段未确认头块的记账，Section Ack 按「同流最早一段」弹掉（§2.2.2.1）
+         *
+         * @details 记 requiredInsertCount 与 referencedAbsoluteIndices 是两件事：前者用来判断对端
+         *          何时能解，后者用来在确认后把动态表项的引用数减回去。只记一次要求是不够的——
+         *          减引用要逐个索引落到表项上，否则表项会被永久钉住、永远腾不出空间。
+         * @note risksBlocking 在发出那一刻按「要求插入数是否超过对端已确认数」定死
+         *       （Qpack.cpp:831），此后不再改判：Decode Field Section 的阻塞计数据此加减，中途
+         *       改判会让计数与对端看到的对不上。
          */
         struct PendingFieldSection
         {
@@ -406,6 +423,10 @@ namespace AsynGyanis::Net
     /**
      * @brief 本端解码器的自我约束，取本端在 SETTINGS 里公布的三个值
      *
+     * @details 三个值都是本端承诺：公告出去之后，对端按它来决定能用多大表、能让几条流阻塞、
+     *          能发多大的头段。本端超限即判对端违规（容量超限 EncoderStreamError，阻塞流数超限与
+     *          头段超限 DecompressionFailed / FieldSectionTooLarge），也就是说这三个字段同时是
+     *          校验阈值，不能只当配置读。
      * @note maximumFieldSectionSizeByteCount 为 0 表示不限（RFC 9114 §7.2.4.1 的默认取值），与
      *       HpackDecoderLimits 里「0 表示什么都不放过」的约定相反；另两项为 0 是合法状态（禁用动态表）。
      */
@@ -519,7 +540,13 @@ namespace AsynGyanis::Net
         void noteStreamAbandoned(std::uint64_t streamId, std::string &decoderStreamBytes);
 
         [[nodiscard]] std::size_t blockedStreamCount() const noexcept; ///< 当前挂起的流数，上界为本端公布的阻塞流数
-        [[nodiscard]] bool        hasBlockedStreams() const noexcept;  ///< 是否有流在等编码器流补齐
+        /**
+         * @brief 是否有流在等编码器流补齐
+         * @details 挂起中的头块不占解码器流的处理顺序，但占着 §2.1.2 的阻塞流名额；调用方据此判断
+         *          「现在还能不能承接下来的新头块」，也用来在事件循环空闲时决定要不要等对端
+         * @return true 至少有一条流压着未解开的头块
+         */
+        [[nodiscard]] bool        hasBlockedStreams() const noexcept;
         /**
          * @brief 这条流上是否还压着没解开的头块
          * @details 一条流上可以压着不止一段（头段与随后的尾段各一段），续解方按此判定「还要不要继续续解」
@@ -544,6 +571,12 @@ namespace AsynGyanis::Net
     private:
         /**
          * @brief 一条挂起的头块
+         *
+         * @details 挂起时只留原始编码字节与它声明的 Required Insert Count，不预先解一半：QPACK 的
+         *          动态表引用是按整段 Base 换算的，半解出来的中间态在补齐后没有复用价值，反而要
+         *          额外维护一份与表可能已经不一致的中间结果。
+         * @note encodedFieldSection 是整段编码段（HEADERS 与 CONTINUATION 已由会话层拼好），
+         *       解除阻塞后从这里重新走一遍解码，不依赖任何先前状态。
          */
         struct BlockedFieldSection
         {

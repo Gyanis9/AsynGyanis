@@ -144,8 +144,14 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] std::optional<std::string> getTrailerField(std::string_view name) const;
 
-        /// 本条请求是否带有可交付的 trailer 字段（携带定界、路由或连接级尾字段的请求在解析侧
-        /// 整条拒绝，到不了这个对象）
+        /**
+         * @brief 本条请求是否带有可交付的 trailer 字段（携带定界、路由或连接级尾字段的请求在解析侧
+         *        整条拒绝，到不了这个对象）
+         *
+         * @details 判据是「有没有那份存储」而不是「字段数是否为零」：没有 trailer 的请求压根不建
+         *          存储，留一个空容器只为回答这一句，等于给每条请求都加一次分配。
+         * @return true 可能带有 trailer 字段，可继续用遍历接口取；false 一定没有
+         */
         [[nodiscard]] bool hasTrailerFields() const noexcept
         {
             return m_trailerStore.has_value();

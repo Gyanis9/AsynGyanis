@@ -126,8 +126,19 @@ namespace AsynGyanis::Net
 
         WebSocketSubscription &operator=(const WebSocketSubscription &) = delete;
 
+        /**
+         * @brief 移动构造：把订阅从 other 接过来，other 变回空句柄
+         * @param other 源句柄；其 m_hub 被置空、m_id 被置 0，因此之后析构不会重复除名
+         * @details 移动后 two 个句柄不会同时指向同一条登记——除名是「按标识摘掉一条」，两个持有人
+         *          各除名一次会让后一次打到别人的登记上，故源侧必须被清干净
+         */
         WebSocketSubscription(WebSocketSubscription &&other) noexcept;
 
+        /**
+         * @brief 移动赋值：先给自己除名，再接过 other 的订阅
+         * @param other 源句柄；移交后置空
+         * @details 自我赋值安全（两边都是同一对象时先除名再接手同一份，结果仍是有效或不有效的一边）
+         */
         WebSocketSubscription &operator=(WebSocketSubscription &&other) noexcept;
 
         /**
@@ -136,10 +147,20 @@ namespace AsynGyanis::Net
          */
         void reset() noexcept;
 
-        /// @brief 本次订阅的标识；空句柄为 0
+        /**
+         * @brief 本次订阅的标识；空句柄为 0
+         * @details 标识由集线器在订阅成功时分配，除名与按标识查成员都以它定位；它不保证进程内唯一，
+         *          只保证在「同一集线器、同一存活期内」不重复，故不要拿它跨集线器比较
+         * @return WebSocketSubscriptionId 订阅标识；未订阅或已被移走时为 0
+         */
         [[nodiscard]] WebSocketSubscriptionId id() const noexcept;
 
-        /// @brief 是否仍在集线器里（除名后为 false）
+        /**
+         * @brief 是否仍在集线器里（除名后为 false）
+         * @details 判据是「还有没有指向集线器与成员的指针」，而不是去集线器的表里查一遍：查表要拿锁、
+         *          要跨对象，而句柄本身的存亡已经足以回答这个问题
+         * @return true 仍持有一条有效订阅；false 空句柄、已 reset()、或已被移动走
+         */
         [[nodiscard]] bool isActive() const noexcept;
 
     private:
@@ -160,6 +181,14 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 按主题扇出的集线器（单条事件循环内使用，见文件说明的线程口径）
+     *
+     * @details 主题到成员是一对多：一条消息进 Hub，登记在该主题上的每个成员各得一份拷贝进自己的
+     *          待发队列。扇出在调用线程同步做完，真正的写走各成员自己的写协程，所以一个慢连接
+     *          只堵住它自己那条队列，不拖住其余订阅者。
+     * @note 队列上界按成员计（kDefaultMaximumPendingByteCount），不是按主题或全局计：慢连接的代价
+     *       要落在慢连接自己身上，否则一条连接就能让别人也被丢弃消息。超限时整条连接被放弃，
+     *       丢弃条数记在 abandonedMessageCount() 上。
+     * @warning 订阅句柄按地址记住本对象，故本类禁拷贝禁移动；生命周期须覆盖全部句柄。
      */
     class ASYN_NET_API WebSocketHub
     {
@@ -259,7 +288,13 @@ namespace AsynGyanis::Net
     private:
         friend class WebSocketSubscription;
 
-        /// 一条订阅登记：成员按主题归属，除名按标识定位
+        /**
+         * @brief 一条订阅登记：成员按主题归属，除名按标识定位
+         *
+         * @details 三样都在一张表里而不是拆成两张（主题→成员、标识→成员）：除名要同时用到标识与
+         *          成员，拆表就得两次查找加一次一致性维护，而这张表的规模本来就小。
+         * @note member 与句柄共持同一份成员（shared_ptr），所以句柄先死也不会让在途 drain 失去目标。
+         */
         struct Registration
         {
             std::string                                 topic;         ///< 主题名

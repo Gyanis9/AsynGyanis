@@ -61,6 +61,12 @@ namespace AsynGyanis::Core
 
     /**
      * @brief `samples()` 交出的一份快照：渲染方要的东西全在里面，不再回调 provider
+     *
+     * @details 快照里放已并好的 value 而不是 provider 本身，是为了把「取数」与「渲染」彻底分开：
+     *          渲染方（/metrics 端点）拿到的是不可变数据，不必在持锁状态下调用户回调，也就不会
+     *          因回调阻塞或重入注册表而死锁。
+     * @note name 已带前缀之外的部分与 help 都原样来自登记时刻，渲染方不得再改写，
+     *       否则同一指标的两次抓取会出现自相矛盾的元数据。
      */
     struct ASYN_CORE_API ProcessMetricSample
     {
@@ -81,6 +87,12 @@ namespace AsynGyanis::Core
     class ASYN_CORE_API ProcessMetricHandle
     {
     public:
+        /**
+         * @brief 造一个空把手：不持有任何登记，析构与 reset 都对它是无操作
+         *
+         * @details 空把手的存在让「先声明、后按条件登记」的成员写法成立，也让移动后的源侧
+         *          有合法状态可停留，不必引入 optional 或指针。
+         */
         ProcessMetricHandle() noexcept = default;
 
         /// 注销这条登记（幂等：空把手什么都不做）
@@ -88,10 +100,26 @@ namespace AsynGyanis::Core
 
         ProcessMetricHandle(const ProcessMetricHandle &)            = delete;
         ProcessMetricHandle &operator=(const ProcessMetricHandle &) = delete;
+        /**
+         * @brief 移动构造：把登记从 other 接过来，other 变回空把手
+         * @param other 源把手；移交后其 m_registered 置假，故析构不会把这条登记注销掉
+         * @details 必须清源侧：注销是按「名字 + 序号」落到注册表那一条上的，两边各注销一次，
+         *          后一次会打到别人的登记上，或把一条已经不存在的登记再删一遍
+         */
         ProcessMetricHandle(ProcessMetricHandle &&other) noexcept;
+        /**
+         * @brief 移动赋值：先注销自己握着的那条，再接过 other 的登记
+         * @param other 源把手；移交后置空
+         * @details 自我赋值安全；先注销是为了不让被覆盖的那条登记变成永远撤不掉的泄漏
+         */
         ProcessMetricHandle &operator=(ProcessMetricHandle &&other) noexcept;
 
-        /// 有没有握着一条登记
+        /**
+         * @brief 有没有握着一条登记
+         * @details 只看本对象自己的标志，不去注册表里查：查表要拿锁，而「我是否登记过」
+         *          是本对象完全知道的事，问注册表反而引入跨对象依赖
+         * @return true 仍握着一条有效登记（析构或移动走后为 false）
+         */
         [[nodiscard]] bool isValid() const noexcept
         {
             return m_registered;

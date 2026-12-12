@@ -52,6 +52,13 @@ namespace AsynGyanis::Net
 
         /**
          * @brief 编排参数
+         *
+         * @details 缓冲上界与批量是一对相互制约的参数：maximumPendingSpanCount 决定「突发时最多
+         *          占多少内存」，exportBatchSpanCount 决定「每次出口搬多少」，后者必须明显小于前者，
+         *          否则攒满一批之前就先触发丢数据。exportInterval 则是延迟上限——没攒够也得到点出口，
+         *          否则低流量进程的链路会一直压在缓冲里。
+         * @note sampleRatio 只作用于新链路，上游点名要采的不受它影响：上游的采样决定比本地比例更权威，
+         *       否则分布式追踪里会出现「父链路采了、子链路没采」的断链。
          */
         struct Configuration
         {
