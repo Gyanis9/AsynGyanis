@@ -87,7 +87,11 @@ namespace AsynGyanis::Core
          */
         [[nodiscard]] static bool completesRound(const std::vector<std::uint64_t> &progresses, std::size_t index) noexcept;
 
-        /// @brief 节拍是否已经挂上；可从任意线程调用（原子量，置真发生在拍数表与那批帧都落完之后）
+        /**
+         * @brief 节拍是否已经挂上；可从任意线程调用（原子量，置真发生在拍数表与那批帧都落完之后）
+         * @return true 每条循环上都已挂着拍协程，此后拍的推进与轮的回调都会发生
+         * @return false 还没挂（含 arm() 失败而回滚的那一档）：此时 completedRoundCount() 恒为 0
+         */
         [[nodiscard]] bool isArmed() const noexcept;
 
         /**

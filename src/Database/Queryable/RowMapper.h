@@ -47,6 +47,8 @@ namespace AsynGyanis::Database::Queryable
     {
         /**
          * @brief 判定类型是否为 std::optional
+         * @details 自建 trait 而不直接用 C++26 的 std::is_optional：本库要能在 C++20 工具链上编译，
+         *          而这一判定散落在可空性推导、列类型收敛与取值映射三条路径上，必须是最小依赖。
          * @tparam T 待判定类型
          */
         template<typename T>
@@ -55,7 +57,9 @@ namespace AsynGyanis::Database::Queryable
         };
 
         /**
-         * @brief std::optional 的特化
+         * @brief std::optional 的特化：命中即说明「这一列可空」
+         * @details 只剥一层包装：optional<optional<X>> 不是本库支持的列形状，嵌套包装会被判成
+         *          「值类型是 optional<X>」而在类型映射处失败，而不是在这里被悄悄摊平。
          * @tparam InnerType optional 包装的元素类型
          */
         template<typename InnerType>
@@ -77,6 +81,10 @@ namespace AsynGyanis::Database::Queryable
 
         /**
          * @brief system_clock 的 time_point 特化：按刻度判定能不能无损承载
+         * @details 判据是「周期分子为 1 且分母不粗于 10^6」，即刻度必须是秒、毫秒或微秒这一族；
+         *          纳秒与更细的刻度被拒，不是懒，而是承载层只有微秒（DatabaseValue 与 TemporalText）
+         *          那么宽，收下就等于保证在写回时静默丢位。代价是 std::chrono::nanoseconds 的时间点
+         *          不能直接映射，调用方要么自己降到微秒，要么改用文本成员。
          * @tparam DurationType 成员用的精度
          */
         template<typename DurationType>
@@ -98,6 +106,9 @@ namespace AsynGyanis::Database::Queryable
 
         /**
          * @brief local_t 时钟的 time_point 特化：按刻度判定能不能无损承载
+         * @details 精度闸门与 system_clock 那一条完全相同（秒/毫秒/微秒收，更细的拒），差异只在语义：
+         *          这一支出来的值被当作「无时区语义的墙上时间」，SQLite 侧原样存取、PostgreSQL 侧
+         *          落 timestamp without time zone。两种时钟刻意不互相映射，理由见上面的判定说明。
          * @tparam DurationType 成员用的精度
          */
         template<typename DurationType>
@@ -108,11 +119,15 @@ namespace AsynGyanis::Database::Queryable
 
         /**
          * @brief 判定单个列类型是否被行映射支持
-         * @details 支持整型、bool、浮点、std::string、精确十进制（Database::Decimal）、
-         *          两个日期时间（system_clock / local_t 时钟的 time_point，精度不细于微秒）、
-         *          二进制载荷（std::vector<std::uint8_t> 或 std::vector<std::byte>），
-         *          以及它们的 std::optional 包装（递归判定）。
-         *          二进制的两种等价拼法由共享 trait 判定，规则只有一份实现。
+         * @details 这是编译期白名单而不是「有转换就放行」：支持的集合必须与取值映射里真正写全的
+         *          分支一一对应，否则会出现「编译通过、运行期每行都抛类型错误」或反向的静默坏值。
+         *          新增一种成员类型要先在 convertDatabaseValue 里写出双向转换，再把它加进这里。
+         *          具体收整型、bool、浮点、std::string、精确十进制（Database::Decimal）、两个日期时间
+         *          （system_clock / local_t 时钟的 time_point，精度不细于微秒）与二进制载荷
+         *          （std::vector<std::uint8_t> 或 std::vector<std::byte>，两种等价拼法由共享 trait 判定，
+         *          规则只有一份实现），以及它们的 std::optional 包装。
+         * @note 判据用 || 串起来而不是逐个特化，是为了让「这条类型不受支持」的所有报告都来自同一处
+         *       static_assert（见 allColumnTypesSupported 的调用点），错误消息能一次点全表
          * @tparam MemberType 结构体成员类型
          */
         template<typename MemberType>
@@ -124,6 +139,9 @@ namespace AsynGyanis::Database::Queryable
 
         /**
          * @brief std::optional 的特化：支持与否取决于内部类型
+         * @details 可空只是「值可能不存在」，不改变这一列的类型能力，因此这里只做递归判定而不额外放宽：
+         *          optional<U> 受支持 ⇔ U 受支持。这样可空列与不可空列在建表、加列与取值映射上走
+         *          完全相同的一条出口，NULL 的处置由 convertDatabaseValue 在剥掉包装后统一决定。
          * @tparam InnerType optional 包装的元素类型
          */
         template<typename InnerType>

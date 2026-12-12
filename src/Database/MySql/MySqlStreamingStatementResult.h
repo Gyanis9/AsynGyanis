@@ -39,6 +39,11 @@ namespace AsynGyanis::Database
 
     /**
      * @brief MySQL 带参流式结果集（行留在服务端，逐行取回）
+     * @details 不可拷贝也不可移动，是这条流式契约的直接后果：收口（free_result 吃掉剩余回复流 +
+     *          通知连接放行）必须恰好发生一次，而复制会让两条析构路径抢同一条回复流、移动则要在
+     *          「搬空源对象」之外再定义一次收口时机。把对象身份钉死在构造处，收口就只剩析构一条路。
+     *          绑定数组用 shared_ptr<void> 别名持有（见 adoptResultBindings）：客户端库只存指针，
+     *          数组活到重新绑定为止，而 shared_ptr<void> 让公开头不必暴露 mysql.h 的 C 类型。
      */
     class ASYN_DATABASE_API MySqlStreamingStatementResult final : public DatabaseResult
     {

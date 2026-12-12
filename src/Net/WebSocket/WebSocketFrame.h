@@ -106,6 +106,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 「对端 Close 负载」的裁定结果（见 classifyWebSocketClosePayload）
+     * @details 回帧码与对端原值分成两格，是刻意的：一个是本侧该写的结论（replyCode），另一个是
+     *          对端实际说过什么（peerCode/peerReason）。业务往往要按对端那个码分档收尾、却只能
+     *          答回一个合法码，两者合成一格就会把事实丢掉。
+     * @note peerCode 为空表示对端根本没交出状态码（负载为空或只有 1 字节），与「交了 1005」区分开；
+     *       peerReason 只在合法 UTF-8 时保留——非法那串可能带控制码，转出去等于把日志注入的原料递给业务
      */
     struct ASYN_NET_API WebSocketCloseVerdict
     {

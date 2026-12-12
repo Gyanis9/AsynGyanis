@@ -100,7 +100,13 @@ namespace AsynGyanis::Net
          */
         void onCongestionUpdate(const std::vector<QuicSentPacketInfo> &acknowledged, const std::vector<QuicSentPacketInfo> &lost, QuicTime eventTime);
 
-        /// 降窗并进入恢复期（§7.3.2 的「已在恢复期就不二次降窗」由这一处统一判），丢包与 ECN 两条路共用
+        /**
+         * @brief 降窗并进入恢复期（§7.3.2 的「已在恢复期就不二次降窗」由这一处统一判），丢包与 ECN 两条路共用
+         * @details 那道闸必须只在这里判：丢包与 ECN-CE 是两个独立的信号，各自判一次就会出现
+         *          同一轮拥塞被降两次窗。进入恢复期时记下 eventTime，之后「一个在恢复期开始之后
+         *          发出的包被确认」才算恢复期结束（见 isInRecovery()）。降窗算式本身交给算法虚点。
+         * @param eventTime 触发这次拥塞事件的时刻（收到的确认或定时器到期），作为恢复期起点
+         */
         void startCongestionEvent(QuicTime eventTime) noexcept;
 
         /**
@@ -153,9 +159,19 @@ namespace AsynGyanis::Net
          */
         [[nodiscard]] bool maySend(std::size_t byteCount) const noexcept;
 
+        /**
+         * @brief 本连接当前处于哪个拥塞阶段
+         * @details 由窗口与慢启动阈值的大小关系推出，不另存一份状态：存了就有「状态与数值打架」
+         *          的可能，而这里的判据只依赖两个已经在维护的量。恢复期优先于慢启动返回，
+         *          因为恢复期内窗口不动，此时按窗口大小报阶段会误导调用方。
+         * @return QuicCongestionPhase 三档之一，仅用于观测与日志，不影响发送许可
+         */
         [[nodiscard]] QuicCongestionPhase phase() const noexcept;
+        /// 当前拥塞窗口的字节数（§7.2 的变量，按整条连接算）
         [[nodiscard]] std::size_t         congestionWindowByteLength() const noexcept;
+        /// 当前慢启动阈值的字节数：初始为「无穷大」，一次降窗后落在降窗前窗口的一半或 0.7 倍
         [[nodiscard]] std::size_t         slowStartThresholdByteLength() const noexcept;
+        /// 当前在途的字节数：已发出、尚未被确认或判丢的、触发确认的包合计
         [[nodiscard]] std::size_t         bytesInFlight() const noexcept;
 
     protected:

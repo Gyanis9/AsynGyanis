@@ -16,6 +16,15 @@ namespace AsynGyanis::Core
 {
     /**
      * @brief 可取消混入类，提供标准的协作取消机制。
+     * @details 状态寄存在 std::stop_source 里而不是一个 bool 成员：bool 只能被本对象读到，
+     *          而取消要传达到「正在等 I/O 的协程」「正在跑的线程」与「注册过的回调」三处，
+     *          只有 stop_source/stop_token 这一对能把它们串起来——令牌可以任意复制、跨线程读，
+     *          注册进 stop_callback 的回调在请求时刻被调用一次。
+     *          拷贝被删除：两个对象共用同一个停止状态会让 requestStop() 的返回值失去意义
+     *          （到底是谁发的请求），也会让「搬空源对象」这一步无从下手；移动则跟随
+     *          stop_source 自身的移动语义。
+     * @note 取消是协作式的：本类只置位，不打断任何在途操作。挂起点能否被打断取决于它是否
+     *       监听了令牌（等待 socket 可读一类的地方要在每次醒来时自己查 isStopRequested()）。
      */
     class ASYN_CORE_API Cancelable
     {

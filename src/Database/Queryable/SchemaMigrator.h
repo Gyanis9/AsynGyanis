@@ -64,6 +64,13 @@ namespace AsynGyanis::Database::Queryable
             using Type = MemberType; ///< 非 optional：成员类型本身就是列类型
         };
 
+        /**
+         * @brief 可空成员的收敛特化：std::optional<X> 的列类型是 X
+         * @details 可空性由「成员是不是 optional」单独表达（NULL 允许否），类型本身不携带这一层，
+         *          否则列类型会变成 optional<X> 而引擎不认识。其余规则一律按去掉包装后的 X 走，
+         *          这样可空列与不可空列的建表、加列与取值映射只有一份实现。
+         * @tparam MemberType 被 std::optional 包装的成员类型
+         */
         template<typename MemberType>
         struct ColumnStorageType<MemberType, true>
         {
@@ -96,7 +103,12 @@ namespace AsynGyanis::Database::Queryable
         inline constexpr std::string_view kTableName  = "asyn_schema_migrations"; ///< 迁移记录表名
         inline constexpr std::string_view kNameColumn = "migration_name";         ///< 记录列：一条迁移一行，值就是 MigrationStep::name
 
-        /// 迁移记录表的一行（迁移名即主键）
+        /**
+         * @brief 迁移记录表的一行（迁移名即主键）
+         * @details 只放一个名字列：这张表回答的是「这条迁移跑没跑过」，不需要时间、校验和或执行者。
+         *          名字即主键，正是靠主键冲突把「同一份列表重复执行」变成幂等；也正因如此，
+         *          列表里的空名与重名必须在应用前就拒掉，否则记账会退化成一条记录对应两条迁移。
+         */
         struct Row
         {
             std::string migrationName; ///< 迁移名
@@ -106,7 +118,13 @@ namespace AsynGyanis::Database::Queryable
         inline constexpr std::string_view kChecksumTableName   = "asyn_schema_migration_checksums";
         inline constexpr std::string_view kChecksumValueColumn = "checksum";
 
-        /// 伴生表的一行：迁移名 + 首次应用时的内容校验和
+        /**
+         * @brief 伴生表的一行：迁移名 + 首次应用时的内容校验和
+         * @details 刻意不并进记录表：把校验和加成一列就要 ALTER 已有的部署，而 ALTER 正是迁移器
+         *          自己要解决的问题。拆成一张「有则读、无则建」的伴生表后，旧部署无需任何动作就能
+         *          开始记录校验和，缺失的历史记录由首次读到的步骤补记（backfillChecksum）。
+         * @note 校验和只用于发现「同一份台账被改过」，不是安全用途
+         */
         struct ChecksumRow
         {
             std::string migrationName; ///< 迁移名（主键）
@@ -139,6 +157,10 @@ struct AsynGyanis::Database::Queryable::TableSchema<AsynGyanis::Database::Querya
 
 /**
  * @brief 校验和伴生表的结构登记（与记录表同一条建表路径）
+ * @details 与记录表的登记同形：同一份 TableSchema 既生成建表 DDL，也参与列集合比对，
+ *          因此伴生表不需要任何手写 SQL。两列都按 NOT NULL 生成（成员非 optional），
+ *          主键取名字列，使补记校验和天然幂等。
+ * @note 与记录表一样排在类之前，理由见上面迁移记录表那一处的显式特化时序说明
  */
 template<>
 struct AsynGyanis::Database::Queryable::TableSchema<AsynGyanis::Database::Queryable::MigrationLedger::ChecksumRow>
@@ -445,6 +467,13 @@ namespace AsynGyanis::Database::Queryable
             MigrationSession(const MigrationSession &)            = delete;
             MigrationSession &operator=(const MigrationSession &) = delete;
 
+            /**
+             * @brief 收尾：未提交的写事务回滚，随后释放会话级咨询锁
+             * @details 析构不接受失败——回滚与释放都只有「尽力而为」一条路可走，异常绝不能逃出
+             *          析构函数（那会在栈展开中直接 terminate）。释放锁失败时连接会被丢弃而不是
+             *          归还池：MySQL 的会话复位不回收 GET_LOCK，锁会跟着连接流到下一个借用者手里。
+             * @note 正常路径由 finish() 提交后落 m_isFinished，此处因此不会重复回滚
+             */
             ~MigrationSession() noexcept
             {
                 try
@@ -460,6 +489,13 @@ namespace AsynGyanis::Database::Queryable
                 }
             }
 
+            /**
+             * @brief 迁移互斥是否已真正到手（构造是否完整成功）
+             * @details 不能只看连接是否有效：构造函数中途失败时连接仍由成员持有，那样会把「没拿到锁」
+             *          误判为就绪，进而在无互斥保护的情况下改结构。就绪的两种形态是「会话锁已取到」
+             *          与「整段写事务已接管互斥」（SQLite），二者互斥。
+             * @return true 可以安全开始迁移；false 表示构造期已失败，原因写在构造时传入的 errorText
+             */
             [[nodiscard]] bool isReady() const noexcept
             {
                 // 构造函数失败时连接还在（它由成员持有），只看连接会把「锁没拿到」当成就绪；

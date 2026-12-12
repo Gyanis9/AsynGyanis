@@ -42,6 +42,10 @@ namespace AsynGyanis::Net
     public:
         /**
          * @brief 存储上限
+         * @details 两个上限分开给而不是只留总量：单个域的上限挡的是「一个对端反复回 Set-Cookie
+         *          把别人的位置挤光」这种局部分布，总量上限挡的是整体内存。淘汰按插入顺序而非
+         *          最后访问时间——本类不做访问记账，多维护一个时间戳换来的 LRU 收益抵不上它
+         *          在每次读取路径上要加的写操作。
          */
         struct Limits
         {
@@ -102,7 +106,14 @@ namespace AsynGyanis::Net
         [[nodiscard]] static bool isIpAddressLiteral(std::string_view host) noexcept;
 
     private:
-        /// 罐子里的一条记录：作用域与存活期都已折好，发送侧只做匹配判断
+        /**
+         * @brief 罐子里的一条记录：作用域与存活期都已折好，发送侧只做匹配判断
+         * @details 收下（storeFromResponse）时就把 RFC 6265 的作用域推导全部做掉：域折掉前导点、
+         *          缺省路径补成 "/"、isHostOnly 标出「没有 Domain 属性」。发送侧因此只剩逐条比较，
+         *          不必在一个请求里反复解析同一份属性。
+         * @note sequence 是插入次序而不是时间戳：同长度路径的排序与超限淘汰都只依赖相对次序，
+         *       用单调计数器比取墙钟便宜，也不会被时间回拨打乱
+         */
         struct Entry
         {
             std::string                                          name;              ///< Cookie 名字

@@ -39,6 +39,12 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一条解析完成的代理路由
+     * @details 存的是「解析结果」而不是「解析过程」：拨号侧拿到它之后不必回头读策略、也不必再读
+     *          一次环境，四项字段就把「连到哪、要不要先做 TLS、带什么认证头」讲完了。
+     *          凭据在这里已经是预拼好的 authorizationHeader 而不是明文口令牌：原文只在
+     *          parseProxyUrl 内部短暂出现，任何往外递的路径都只见到成品头。
+     *          解析失败一律以 unexpected 返回，不走「给半条路由、字段留空」那种形态——端口 0
+     *          因此只有一个含义：还没有人解析过这条路由（isActive() 的判据）。
      */
     struct HttpProxyRoute
     {

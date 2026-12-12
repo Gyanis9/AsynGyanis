@@ -69,6 +69,10 @@ namespace AsynGyanis::Core
 
     /**
      * @brief 协程最终挂起点：返回 continuation 句柄实现对称转移，避免递归恢复
+     * @details 若在这里直接 resume 等待者，await 链每加深一层就多压一层调用栈，长链
+     *          （递归式的 co_await 串联）会把栈打穿；返回句柄把恢复交给调用方已存在的恢复点，
+     *          栈深恒定。这里同时是「分离投递的任务」唯一的报错点：终结点上没有等待者时，
+     *          异常不会再被任何人读到，只能就地记一条日志。
      */
     struct ASYN_CORE_API FinalAwaiter
     {
@@ -171,15 +175,38 @@ namespace AsynGyanis::Core
         class LogContextAwaiter
         {
         public:
+            /**
+             * @brief 绑定被包装的等待器与所属协程的 promise，不做任何分配
+             * @param awaiter 被包装的等待器；由 co_await 操作数的临时量持有，必须活到本次 co_await 结束
+             * @param promise 当前协程的 promise，用于跨挂起点暂存日志上下文
+             * @note 两个指针都不拥有所有权，本对象只依赖「co_await 期间两者有效」这一语言保证
+             */
             LogContextAwaiter(Awaiter *awaiter, Promise *promise) noexcept : m_awaiter(awaiter), m_promise(promise)
             {
             }
 
+            /**
+             * @brief 直接转问被包装的等待器是否已就绪
+             * @return true 表示无需挂起；此时既不保存也不清除日志上下文，因为线程从未离开
+             */
             [[nodiscard]] bool await_ready()
             {
                 return m_awaiter->await_ready();
             }
 
+            /**
+             * @brief 挂起前暂存日志上下文，再把挂起动作转交被包装的等待器
+             * @details 被包装的 await_suspend 有三种返回形态，必须分开收尾：返回 void 或返回 noop
+             *          句柄意味着当前线程要交还事件循环，必须在返回前清空线程局部上下文，否则下一个
+             *          跑在该线程上的协程会读到本协程的 trace_id；返回真实句柄是对称转移（接手的通常
+             *          是子协程），上下文要保留给子协程继承；返回 bool 且为 false 表示没有真正挂起，
+             *          此时没有并发读者，就地把标志改回，await_resume 因此不会恢复旧上下文。
+             * @tparam Handle 调用方传入的协程句柄类型
+             * @param handle 当前协程的句柄
+             * @return 与被包装者同型：void、bool 或需要恢复的协程句柄
+             * @note 挂起标志必须在把续体发布给被包装者之前置位——一旦发布，另一条线程可能立刻恢复
+             *       本协程并读它。被包装者抛出的异常原样穿过本函数，本层不做捕获。
+             */
             template<typename Handle>
             auto await_suspend(Handle handle)
             {
@@ -235,6 +262,16 @@ namespace AsynGyanis::Core
     // Task<T> 实现
     // ============================================================================
 
+    /**
+     * @brief 可按值持有的协程返回类型：惰性启动，完成后以对称转移恢复等待者
+     * @details 协程在 initial_suspend 处挂起，只有被 co_await（await_suspend 返回自身句柄）或被
+     *          调度器显式 resume 才开始执行，所以「调用一个返回 Task 的函数」不等于「开始干活」，
+     *          抛错点在恢复点而非调用点。帧内存走 CoroutinePool 的进程级总口而不是全局 new/delete，
+     *          分配线程与回收线程可以不同。Task 是 move-only、结果是一次性的：帧只能销毁一次，
+     *          返回值也只能取走一次（第二次读抛 InvalidArgumentException）。
+     * @tparam T 协程返回值类型；T 为 void 时用下面的显式特化
+     * @note 必须活到协程帧不再被任何队列或等待者引用为止：析构即 destroy 帧，与协程停在哪无关
+     */
     template<typename T>
     class Task
     {
@@ -307,7 +344,12 @@ namespace AsynGyanis::Core
         // ========================================================================
 
         /**
-         * @brief Task 的 promise_type 结构，用于协程内部状态管理。
+         * @brief Task 的 promise_type：持有返回值、异常、等待者与日志上下文
+         * @details 值用 std::optional 存放，是因为 T 未必可默认构造，而 promise 必须在 return_value
+         *          之前就有地方放它；m_continuation 只做登记，真正的恢复发生在 final_suspend 的对称转移
+         *          里。帧内存走 CoroutinePool 而非全局 new/delete：高频短协程反复分配时省掉每次的系统
+         *          调用，代价是回收时机不再由帧的销毁线程决定。结果一次性由 m_isResultConsumed 记账，
+         *          避免 move-only 载荷被搬空后二次读取交出空壳。
          */
         struct promise_type
         {
@@ -516,6 +558,14 @@ namespace AsynGyanis::Core
     // Task<void> 特化
     // ============================================================================
 
+    /**
+     * @brief void 返回值的 Task 特化：不存结果，只承载异常与等待者
+     * @details 与主模板的差异只有值通道的缺席：return_void() 让协程可以裸 co_return，result() 只检查
+     *          并重抛异常。之所以必须特化而不是复用主模板，是因为 C++ 要求 promise_type 在
+     *          return_void 与 return_value 之间二选一，两者不能并存。帧内存、惰性启动、对称转移以及
+     *          「必须活到帧不再被引用」的生存期契约与主模板完全一致。
+     * @note move-only；移动后的对象句柄为空，此时调用 await_ready/isReady/handle 会解引用空句柄
+     */
     template<>
     class Task<void>
     {
@@ -582,7 +632,10 @@ namespace AsynGyanis::Core
         }
 
         /**
-         * @brief Task<void> 的 promise_type 特化。
+         * @brief Task<void> 的 promise_type：只保存异常、等待者与日志上下文
+         * @details 没有值通道，因此 return_void() 与 result() 都退化到只处理异常；帧内存同样走
+         *          CoroutinePool 总口。由于不记账「结果是否已取走」，result() 可以重复调用——它只是
+         *          重复检查同一个异常指针，不会像主模板那样在第二次读时抛错。
          */
         struct promise_type
         {

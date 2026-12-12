@@ -66,6 +66,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一条待发的 TLS 记录：属于哪个级别、要作为 CRYPTO 帧的负载交出去
+     * @details 级别与字节必须一起交出去：级别没法从字节反推（Initial 与 Handshake 用不同密钥，
+     *          标错级别的帧会被对端直接丢弃、握手就此卡死），而 OpenSSL 的回调虽然给出了级别，
+     *          却不负责把它送到发送侧。
+     * @note data 是拷贝而不是 span：回调给的缓冲返回后即可复用，必须当场抄走
      */
     struct ASYN_NET_API QuicTlsRecord
     {

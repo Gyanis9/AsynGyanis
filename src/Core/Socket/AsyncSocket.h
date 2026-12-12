@@ -34,6 +34,11 @@ namespace AsynGyanis::Core
 
     /**
      * @brief 异步 TCP socket 封装，支持协程式 I/O
+     * @details 描述符的所有权在本对象手上：拷贝被禁用，只能移动，析构即收口。收口之所以不是
+     *          一句 close，是因为「接收队列非空时直接关」会让栈改发 RST，把对端还没读走的响应
+     *          一起丢掉；监听态与连接态的收口语义也不同（前者只放掉自己这一份引用，后者要发 FIN）。
+     *          因此本类必须记得自己处于哪一态，见 markAsListening()。
+     * @note 构造不碰 epoll：事件注册推迟到第一次真正等待时（ensureWatcher()），只在收发路径上才武装关注位
      * @note close() 会先把内核里没人读的入站字节丢干净再关描述符：接收队列非空时关闭，
      *       栈会改发 RST 而不是 FIN，对端连自己已收到、还没来得及读的响应一起丢掉
      * @note 所有异步操作均通过 EventLoop 中的 epoll 实例等待事件，不会阻塞线程
@@ -76,8 +81,9 @@ namespace AsynGyanis::Core
          * @param loop   关联的 EventLoop
          * @param domain 协议族，通常为 AF_INET（IPv4）或 AF_INET6（IPv6）
          * @param type   socket 类型，默认为 SOCK_STREAM（TCP）
+         * @return AsyncSocket 接管新描述符的对象；返回值本身就是资源，没有「创建失败但对象还在」这一步
          * @note 内部固定带上 SOCK_NONBLOCK | SOCK_CLOEXEC：socket 必为非阻塞，且子进程不会继承该描述符
-         * @throws Base::SystemException socket() 系统调用失败
+         * @throws Base::SystemException socket() 系统调用失败（失败时没有描述符需要收口，异常即全部信息）
          */
         static AsyncSocket create(EventLoop &loop, int domain = AF_INET, int type = SOCK_STREAM);
 

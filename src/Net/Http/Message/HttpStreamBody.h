@@ -132,13 +132,28 @@ namespace AsynGyanis::Net
         /// 当前尚未交付的正文视图
         [[nodiscard]] std::string_view bufferedBodyView() const noexcept override;
 
-        /// 对端是否已收尾（正文收齐）
+        /**
+         * @brief 对端是否已收尾（正文收齐）
+         * @details 只反映 END_STREAM 标志，不看字节数是否与声明相符——「收齐了但少发几字节」
+         *          由 isTruncated() 另行回答，两者合起来才能判断这份正文可不可用。
+         * @return true 对端已发 END_STREAM；false 还在传输，或流已被标坏/超限而终止
+         */
         [[nodiscard]] bool isComplete() const noexcept override;
 
-        /// 本流是否已不可继续
+        /**
+         * @brief 本流是否已不可继续
+         * @details 由 markBroken()/markBodyTooLarge() 置位，或是承载层报错后经会话转达；
+         *          一旦为真，处理器应当停止等待下一批正文，readNext() 会立即返回终止。
+         * @return true 本流已不可继续（对端重置、连接失败或体量越界）
+         */
         [[nodiscard]] bool isBroken() override;
 
-        /// 收信号时字节还差着：对端收尾了，而实收不足声明的正文长度
+        /**
+         * @brief 收信号时字节还差着：对端收尾了，而实收不足声明的正文长度
+         * @details 只在「对端已收尾且会话交代过声明值」时可判：实收多于声明属于畸形请求，
+         *          走 hasBodyLengthMismatch()，不算截断（多出来的字节是真实的，只是不该有）。
+         * @return true 声明值存在、已收尾且实收少于声明；没有声明值时恒为 false
+         */
         [[nodiscard]] bool isTruncated() const noexcept override;
 
         /// 正文不经请求对象中转，收齐后没有「残余」可交：恒为空视图

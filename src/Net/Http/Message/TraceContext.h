@@ -139,6 +139,11 @@ namespace AsynGyanis::Net
 
     /**
      * @brief tracestate 的一条键值（§3.2.3）
+     * @details 拆成键与值两个独立串，而不是留着原文等用的时候再切：tracestate 是要被改写的
+     *          （§3.2.4.1 要求把本系统的键挪到最前、去掉后面的同名旧条目、再截断到 32 条），
+     *          保留原文意味着每次改写都要重新解析一遍。
+     * @note 键与值各自持串，只有显式启用 tracestate 才有分配（默认关闭，见
+     *       TraceContextOptions::vendorKey）；默认配置下这条路径上的开销是零。
      */
     struct ASYN_NET_API TraceStateEntry
     {

@@ -65,6 +65,10 @@ namespace AsynGyanis::Net
 
     /**
      * @brief 一节上的一个附加维度（键值对）
+     * @details 两段都是独立字段而不是拼成 "key=value" 一条文本：出口侧（OTLP 与 JSON）要的是结构化
+     *          键值对，拼串等于让每个消费者再拆一次，而且键里带 '=' 时拆出来的形状就不唯一了。
+     *          代价是每条维度多一次 std::string，这一点由 kMaximumSpanAttributeCount 的上限兜住。
+     * @note 同名维度不追加第二条，由 Span::setAttribute 在写入路径上换值并保留原位
      */
     struct ASYN_NET_API SpanAttribute
     {
@@ -150,10 +154,29 @@ namespace AsynGyanis::Net
         Span(const Span &)            = delete;
         Span &operator=(const Span &) = delete;
 
+        /**
+         * @brief 移动构造：把没写完的一节连同所属编排器一起搬过来，源对象退化成非记录替身
+         * @details 不搬 m_isFinished 之外的「已收口」状态是无法省的一步：源对象若留着编排器指针，
+         *          它析构时会再交一次成品，同一节在出口侧出现两遍。搬空源对象就地变成替身，
+         *          于是「谁收口」只有一个答案。
+         * @param other 被搬走的一节；之后 isRecording() 为假，析构不再产生任何出口
+         */
         Span(Span &&other) noexcept;
+
+        /**
+         * @brief 移动赋值：先收口自己再接管对方的一节
+         * @details 覆盖前必须把自己的旧节收口，否则那一条链路凭空消失；随后与移动构造同一套搬空规则。
+         * @param other 被搬走的一节
+         * @return Span & 自身
+         */
         Span &operator=(Span &&other) noexcept;
 
-        /// @brief 本节是否真的在记录（false = 非记录的替身，或已经收口过）
+        /**
+         * @brief 本节是否真的在记录（false = 非记录的替身，或已经收口过）
+         * @details 收口后返回假，因此处理器可以在 finish() 之后安全地再判一次而不必自己记账；
+         *          写入类接口本身对非记录态已是空操作，判它只是为了跳过取值本身的代价。
+         * @return true 仍在记录，写入会落进本节；false 是非记录替身或已收口
+         */
         [[nodiscard]] bool isRecording() const noexcept;
 
         /// @brief 操作名
@@ -192,7 +215,12 @@ namespace AsynGyanis::Net
          */
         void setStatus(SpanStatusCode status, std::string_view message = {});
 
-        /// @brief 本节在链路上的位置（含上一节标识）
+        /**
+         * @brief 本节在链路上的位置（含上一节标识）
+         * @details 返回引用而不是副本：身份是三段定长数组，副本的代价落在热路径上；本对象收口后
+         *          引用仍有效（成员不会被搬走），但收口之后再取没有意义。
+         * @return const SpanIdentity & 本节的位置；非记录替身上三段全为零，parentSpanId 的首字节为 NUL
+         */
         [[nodiscard]] const SpanIdentity &identity() const noexcept;
 
         /**
